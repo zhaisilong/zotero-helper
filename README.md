@@ -48,6 +48,8 @@ Metadata comes from doi.org, which asks the agency that registered the DOI. Open
 
 `add` works with Zotero 7, 8, 9, and later, and needs no API key. An item whose DOI, arXiv id, or PMID is already in My Library is reported as `exists` and not added again; one that occurs twice in the file is `repeated`. `--dry-run` shows what would happen.
 
+Both `add` and `export` check the whole list before writing. Conflicting identifiers and unusable local PDFs stop the batch, and `problems` names the rows to fix. A paper that is in Zotero more than once is skipped alone, with its copies listed in `keys`.
+
 ### Completing the library
 
 `add --fill` fills only fields that are empty and attaches a PDF only to an item that has none. After writing, it reads the item again to make sure the change is there. It works through zotero-mcp's `zotero-cli`, and needs Zotero 10 or newer.
@@ -60,6 +62,8 @@ Metadata comes from doi.org, which asks the agency that registered the DOI. Open
 
 A list can mix items in Zotero with papers that are not, and with PDFs from your disk. Each PDF is named after the citation key in Zotero, the same one as in the BibTeX file. Papers without such a key get the name you give in the list. One paper gives one PDF and one citation: supplements and further copies stay in Zotero and are listed in `other_pdfs`. A PDF that could not be read is reported in `pdf_error`, so it is not confused with a missing one.
 
+Citations are taken from Zotero as they are. `zotero-helper export -f list.json -r new.json --fill -o refs --zip` fills their empty fields from the lookup, in the export only: Zotero, the keys, and the file names stay the same. `filled` in `manifest.json` names the source of each added field.
+
 ### Settings
 
 Both are optional environment variables; [Installation](docs/installations.md#4-set-an-openalex-key-optional) says where to put them.
@@ -71,7 +75,7 @@ Both are optional environment variables; [Installation](docs/installations.md#4-
 
 ## Known issues
 
-- `doctor`, `find`, `export`, and adding new papers have been used on a real library with Zotero 11. Completing existing items with `--fill` has not.
+- Attaching a PDF to an existing item (`add --fill`) has only been tested with a stand-in for Zotero. Finding, adding, exporting, and filling an empty field have been used on a real library with Zotero 11.
 - PDFs are downloaded only from arXiv. Get others in Zotero, where your institution's access applies, then export. See [ideas for later](docs/future.md).
 - Only My Library is used, not group libraries.
 - `add` creates only the collection `Inbox`, its default; one named with `-c` must exist.

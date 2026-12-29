@@ -22,7 +22,8 @@ import requests
 from . import HelperError, __version__
 from .cite import SKIP_TYPES
 from .ids import closeness, find_ids, norm, similarity
-from .record import extra_field, item_arxiv, item_doi, summary
+from .plan import id_pairs, identifiers
+from .record import summary
 
 DEFAULT_URL = "http://127.0.0.1:23119"
 ENABLE_API = (
@@ -81,7 +82,7 @@ class Zotero:
             c for c in self._api(f"/items/{key}/children")
             if c["data"].get("contentType") == "application/pdf" and c["data"].get("linkMode") != "linked_url"
         ]  # fmt: skip
-        papers = [c for c in found if not is_supplement(_file_name(c), item["data"].get("title"))]
+        papers = [c for c in found if not is_supplement(_file_name(c), item["data"].get("title"), item["data"].get("creators"))]
         opened = ((item.get("links") or {}).get("attachment") or {}).get("href", "").rsplit("/", 1)[-1]
         chosen = min(papers, key=lambda c: (c["key"] != opened, c["data"].get("dateAdded", "")), default=None)
         others = [_file_name(c) for c in found if c is not chosen]
@@ -223,10 +224,23 @@ SUPPLEMENT = re.compile(
 )
 
 
-def is_supplement(name: str, title: str | None) -> bool:
+def is_supplement(name: str, title: str | None, creators: list[dict] | None = None) -> bool:
     """Whether a file is named like supporting information, and not after the paper itself."""
-    start = norm(title)[:20]
-    return bool(SUPPLEMENT.search(name)) and not (start and start in norm(name))
+    surnames = {norm(c.get("lastName") or c.get("name")) for c in creators or []}
+    # A title can itself mention supplements. Only ignore markers inside the
+    # matched title, leaving a separately appended SI suffix visible.
+    stem = Path(name).stem
+    filename, paper = norm(stem), norm(title)
+    start = filename.find(paper[:12]) if paper else -1
+    # Zotero sometimes truncates long titles when naming attachments.
+    end = start + len(os.path.commonprefix([paper, filename[start:]])) if start >= 0 else -1
+    for mark in SUPPLEMENT.finditer(stem):
+        before, after = len(norm(stem[: mark.start()])), len(norm(stem[: mark.end()]))
+        if before < max(start, 1) and norm(mark.group()).rstrip("0123456789") in surnames:
+            continue  # an author called Si, in front of the title
+        if before < start or after > end:
+            return True
+    return False
 
 
 def _file_name(attachment: dict) -> str:
@@ -261,50 +275,3 @@ def find(items: list[dict], query: str, limit: int = 5) -> list[dict]:
     return [
         {"key": i["key"], "matched_on": how, **({"similarity": s} if s is not None else {}), **summary(i["data"])} for how, s, i in hits
     ]
-
-
-def plan_import(items: list[dict], library: list[dict]) -> list[dict]:
-    """What adding these items would do, without doing it: one step per item, in order.
-
-    `would_add`; `exists`, with its key; `conflict`, when the identifiers of one item belong to
-    different items in the library; or `repeated`, where `same_as` is the position of the first
-    item with the same identifier. Preview and import both follow this plan.
-    """
-    held: dict[tuple[str, str], list[str]] = {}
-    for entry in library:
-        for pair in id_pairs(identifiers(entry["data"])):
-            held.setdefault(pair, []).append(entry["key"])
-    planned: dict[tuple[str, str], int] = {}
-    steps: list[dict] = []
-    for position, item in enumerate(items):
-        pairs = sorted(id_pairs(identifiers(item)))
-        hits = [held[p] for p in pairs if p in held]
-        keys = list(dict.fromkeys(key for hit in hits for key in hit))
-        first = next((planned[p] for p in pairs if p in planned), None)
-        if hits:
-            common = [key for key in keys if all(key in hit for hit in hits)]
-            step: dict = {"status": "exists", "key": common[0]} if common else {"status": "conflict", "key": None}
-            steps.append({**step, "keys": keys} if len(keys) > 1 else step)
-        elif first is not None:
-            steps.append({"status": "repeated", "key": None, "same_as": first})
-        else:
-            steps.append({"status": "would_add", "key": None})
-            planned.update(dict.fromkeys(pairs, position))
-    return steps
-
-
-def id_pairs(ids: dict[str, str]) -> set[tuple[str, str]]:
-    """Identifiers in the one form used to decide whether two papers are the same record."""
-    return {(kind, value.casefold()) for kind, value in ids.items()}
-
-
-def identifiers(data: dict) -> dict[str, str]:
-    """DOI, arXiv id, and PMID of an item, wherever Zotero keeps them."""
-    found = find_ids(item_doi(data))
-    if "arxiv" not in found:
-        arxiv = item_arxiv(data) or re.sub(r"\s.*|v\d+$", "", extra_field(data, "arXiv"))
-        if arxiv:
-            found["arxiv"] = arxiv
-    if pmid := extra_field(data, "PMID"):
-        found["pmid"] = pmid
-    return found

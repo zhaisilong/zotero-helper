@@ -1,6 +1,6 @@
 import json
+import shutil
 import zipfile
-from pathlib import Path
 
 import pytest
 
@@ -112,7 +112,11 @@ def test_export(zotero, run, tmp_path):
 
 
 def test_export_leaves_supplements_out_even_when_zotero_opens_them(zotero, run, tmp_path):
-    names = ["AlphaFold2-supplementary.pdf", "Jumper 等 - 2021 - Highly accurate protein structure prediction with .pdf", "translated.pdf"]
+    names = [
+        "Highly accurate protein structure prediction with AlphaFold - Supplementary Information.pdf",
+        "Jumper 等 - 2021 - Highly accurate protein structure prediction with .pdf",
+        "translated.pdf",
+    ]
     for number, name in enumerate(names):
         (tmp_path / name).write_bytes(f"%PDF {number}".encode())
         zotero.attach("ALPHAFLD", f"ATTACH0{number}", tmp_path / name)
@@ -265,21 +269,15 @@ def test_saved_but_not_filed_is_said_and_the_rerun_shows_where_it_is(zotero, run
 def test_export_of_a_mixed_list_in_its_order_with_its_names(zotero, run, records, tmp_path):
     for name in ("own.pdf", "zotero.pdf"):
         (tmp_path / name).write_bytes(b"%PDF-1.7 " + name.encode())
-    (tmp_path / "page.pdf").write_text("<html>403</html>")
-    zotero.put("BADPDF01", title="Bad one")
-    zotero.put("BADPDF02", title="Bad two")
     zotero.attach("ALPHAFLD", "ATTACH01", tmp_path / "zotero.pdf")
     listed = tmp_path / "list.json"
     listed.write_text(json.dumps([
         {"id": "https://doi.org/10.1038/S41586-023-06415-8", "pdf": str(tmp_path / "own.pdf"), "name": "rf diffusion"},
         {"key": "ALPHAFLD", "name": "alphafold2"},
-        {"key": "BADPDF01", "pdf": str(tmp_path / "page.pdf")},
-        {"key": "BADPDF02", "pdf": str(tmp_path / "gone.pdf")},
     ]))  # fmt: skip
     code, answer = run("export", "-f", listed, "-r", records, "-o", tmp_path / "refs", "--zip")
     assert code == 0
-    assert [r["pdf"] for r in answer["results"]] == ["pdfs/rf_diffusion.pdf", "pdfs/alphafold2.pdf", None, None]
-    assert [r["pdf_error"]["reason"] for r in answer["results"][2:]] == ["not_a_pdf", "not_found"]
+    assert [r["pdf"] for r in answer["results"]] == ["pdfs/rf_diffusion.pdf", "pdfs/alphafold2.pdf"]
     bib = (tmp_path / "refs" / "references.bib").read_text()
     assert bib.index("{rf_diffusion,") < bib.index("{alphafold2,")
     with zipfile.ZipFile(tmp_path / "refs.zip") as archive:
@@ -316,7 +314,7 @@ def cli(zotero, monkeypatch, tmp_path):
         if command == "collections":
             zotero.targets.insert(4, {"id": "C7", "name": arguments[0], "level": 1})
         if command == "attach":
-            zotero.attach(key, f"NEW{key}", Path(arguments[1]).rename(tmp_path / f"stored-{key}.pdf"))
+            zotero.attach(key, f"NEW{key}", shutil.copyfile(arguments[1], tmp_path / f"stored-{key}.pdf"))
         for name, value in zip(arguments, arguments[1:], strict=False):
             if name == "--field":
                 zotero.items[key]["data"].__setitem__(*value.split("=", 1))
@@ -434,3 +432,221 @@ def test_a_pdf_for_an_item_given_by_its_doi_alone(zotero, cli, run, tmp_path):
     (tmp_path / "list.json").write_text(json.dumps([{"id": "10.1038/s41586-021-03819-2", "pdf": str(tmp_path / "x.pdf")}]))
     _, answer = run("add", "-f", tmp_path / "list.json", "--fill")
     assert (answer["results"][0]["key"], answer["results"][0]["pdf"]) == ("ALPHAFLD", True) and cli[0][0] == "attach"
+
+
+def test_both_commands_report_all_bad_rows_before_any_writes(zotero, cli, run, tmp_path, records):
+    del zotero.targets[4]  # No Inbox yet
+    html = tmp_path / "login.pdf"
+    html.write_bytes(b"<html>Sign in to download a %PDF-1.7 file</html>")
+    listed = tmp_path / "list.json"
+    listed.write_text(json.dumps([
+        {"id": NEW["DOI"]},
+        {"key": "ALPHAFLD", "pdf": str(tmp_path / "missing.pdf")},
+        {"key": "ALPHAFLD", "pdf": str(html)},
+        {"key": "ALPHAFLD", "pdf": str(tmp_path)},
+        {"key": "ALPHAFLD", "id": NEW["DOI"]},
+    ]))  # fmt: skip
+    out = tmp_path / "bundle"
+    add = ("add", records, "-f", listed, "--fill")
+    for command in [(*add, "--dry-run"), add, ("export", "-r", records, "-f", listed, "-o", out, "--zip")]:
+        code, answer = run(*command)
+        assert code == 1
+        assert [(p["row"], p["reason"]) for p in answer["problems"]] == [
+            (2, "not_found"),
+            (3, "not_a_pdf"),
+            (4, "unreadable"),
+            (5, "conflict"),
+        ]
+        assert not cli and not zotero.sessions and len(zotero.items) == 1
+        assert not out.exists() and not out.with_suffix(".zip").exists()
+
+
+def test_a_paper_held_twice_is_skipped_and_the_others_go_on(zotero, cli, run, tmp_path, records):
+    for key in ("COPY0001", "COPY0002"):
+        zotero.put(key, title="Two copies", DOI=NEW["DOI"])
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"results": [{"record": {"item": {**NEW, "title": "Another paper", "DOI": "10.1000/new"}}}]}))
+    listed = tmp_path / "list.json"
+    listed.write_text(json.dumps([{"id": NEW["DOI"]}, {"id": "10.1000/new", "name": "other"}, {"id": NEW["DOI"]}]))
+    for command in [("export", "-f", listed, "-r", records, "-r", other, "--fill"), ("export", "-f", listed, "-r", other)]:
+        out = tmp_path / f"out{len(command)}"
+        code, answer = run(*command, "-o", out)
+        skipped, exported, again = answer["results"]
+        assert code == 0 and set(skipped["keys"]) == {"COPY0001", "COPY0002"} and skipped["skipped"]
+        assert (skipped["key"], skipped["cite_key"], skipped["pdf"], skipped["title"]) == (None, None, None, "Two copies")
+        assert exported["cite_key"] == "other" and again == {**skipped, "same_as": 0}
+        assert (out / "references.bib").read_text().count("@article") == 1
+    for command in [("add", records, other, "--fill"), ("add", records, other, "-f", listed, "--fill")]:
+        before = len(zotero.sessions)
+        _, preview = run(*command, "--dry-run")
+        assert len(zotero.sessions) == before
+        code, answer = run(*command)
+        held = answer["results"][0]
+        assert code == 0 and held["status"] == preview["results"][0]["status"] == "exists"
+        assert held["key"] is None and set(held["keys"]) == {"COPY0001", "COPY0002"}
+        assert not [c for c in cli if "COPY" in str(c)]
+        assert "Another paper" in [r["title"] for r in answer["results"]]
+    assert len(zotero.sessions) == 1  # the other paper, once
+
+
+def test_only_skipped_papers_need_no_inbox(zotero, cli, run, tmp_path):
+    del zotero.targets[4]
+    for key in ("COPY0001", "COPY0002"):
+        zotero.put(key, title="Two copies", DOI=NEW["DOI"])
+    records = tmp_path / "one.json"
+    records.write_text(json.dumps({"results": [{"record": {"item": NEW}}]}))
+    code, answer = run("add", records)
+    assert code == 0 and "creates_collection" not in answer and not cli and not zotero.sessions
+
+
+def test_naming_a_copy_settles_which_one_is_meant(zotero, run, tmp_path, records):
+    for key in ("COPY0001", "COPY0002"):
+        zotero.put(key, title=key, DOI=NEW["DOI"])
+    listed = tmp_path / "list.json"
+    # The key may also come in a later row
+    for number, rows in enumerate([[{"key": "COPY0002", "id": NEW["DOI"]}], [{"id": NEW["DOI"]}, {"key": "COPY0002"}]]):
+        listed.write_text(json.dumps(rows))
+        code, answer = run("export", "-r", records, "-f", listed, "-o", tmp_path / f"out{number}")
+        assert code == 0 and answer["results"][0]["key"] == "COPY0002" and "skipped" not in answer["results"][0]
+    code, answer = run("export", "COPY0001", "COPY0002", "-o", tmp_path / "both")
+    first, second = answer["results"]
+    assert code == 0 and first["key"] == "COPY0001" and (second["same_as"], second["keys"]) == (0, ["COPY0001", "COPY0002"])
+
+
+def test_rows_are_those_of_the_list_file(zotero, run, tmp_path):
+    listed = tmp_path / "list.json"
+    listed.write_text(json.dumps([{"id": "10.1000/unknown"}]))
+    code, answer = run("export", "ALPHAFLD", "NOSUCHKY", "-f", listed, "-o", tmp_path / "out")
+    assert code == 1 and [(p["row"], p["reason"]) for p in answer["problems"]] == [(1, "unknown_id"), (3, "unknown_key")]
+
+
+def test_a_paper_by_an_author_called_si_keeps_its_pdf(zotero, run, tmp_path):
+    paths = [tmp_path / name for name in ("Si 等 - 2023 - Highly accurate design.pdf", "Si 等 - 2023 - Highly accurate design_SI.pdf")]
+    for path in paths:
+        path.write_bytes(path.name.encode())
+    zotero.put("SIPAPER1", title="Highly accurate design", creators=[{"creatorType": "author", "firstName": "Dong", "lastName": "Si"}])
+    for number, path in enumerate(paths):
+        zotero.attach("SIPAPER1", f"ATTACH0{number}", path)
+    _, answer = run("export", "SIPAPER1", "-o", tmp_path / "out")
+    (row,) = answer["results"]
+    assert (tmp_path / "out" / row["pdf"]).read_bytes() == paths[0].name.encode() and row["other_pdfs"] == [paths[1].name]
+
+
+def test_later_copy_supplies_the_one_pdf_for_add_and_export(zotero, run, tmp_path, records):
+    listed = tmp_path / "list.json"
+    files = [tmp_path / name for name in ("a.pdf", "copy.pdf")]
+    for path in files:
+        path.write_bytes(b"%PDF-1.7 same")
+    listed.write_text(json.dumps([{"id": NEW["DOI"], "name": "first"}, *[{"id": NEW["DOI"], "pdf": str(path)} for path in files]]))
+    add = ("add", records, "-f", listed)
+    _, preview = run(*add, "--dry-run")
+    assert preview["results"][0]["pdf_from"] == str(files[0])
+    out = tmp_path / "out"
+    code, answer = run("export", "-r", records, "-f", listed, "-o", out)
+    assert code == 0 and [r.get("same_as") for r in answer["results"]] == [None, 0, 0]
+    assert (out / "pdfs/first.pdf").read_bytes() == files[0].read_bytes()
+    assert (out / "references.bib").read_text().count("@article") == 1
+    for status in ("added", "exists"):
+        code, answer = run(*add)
+        assert code == 0 and [r["status"] for r in answer["results"]] == [status, "repeated", "repeated"]
+        assert len(zotero.sessions) == 1 and list(zotero.attached.values()) == [files[0].read_bytes()]
+
+
+def test_different_files_on_repeated_rows_block_the_batch(zotero, run, tmp_path, records):
+    listed = tmp_path / "list.json"
+    files = [tmp_path / name for name in ("a.pdf", "b.pdf")]
+    for path in files:
+        path.write_bytes(b"%PDF-1.7 " + path.name.encode())
+    listed.write_text(json.dumps([{"id": NEW["DOI"], "pdf": str(path)} for path in files]))
+    for command in [("add", records, "-f", listed), ("export", "-r", records, "-f", listed, "-o", tmp_path / "out")]:
+        code, answer = run(*command)
+        (problem,) = answer["problems"]
+        assert code == 1 and (problem["row"], problem["rows"], problem["reason"]) == (2, [1], "conflict")
+        assert not zotero.sessions and not (tmp_path / "out").exists()
+
+
+def test_export_fill_requires_a_lookup_file(run, tmp_path):
+    out = tmp_path / "out"
+    code, answer = run("export", "ALPHAFLD", "--fill", "-o", out, "--zip")
+    assert code == 1 and "requires -r" in answer["error"]
+    assert not out.exists() and not out.with_suffix(".zip").exists()
+
+
+def test_export_fill_uses_only_empty_fields_and_records_their_sources(zotero, cli, run, records, tmp_path):
+    zotero.put("EXISTING", title="My title", DOI=NEW["DOI"].upper(), pages="1-8", citationKey="MyKey")
+    original = json.dumps(zotero.items)
+    data = json.loads(records.read_text())
+    record = data["results"][0]["record"]
+    record.update(source="crossref", filled={"volume": "openalex", "pages": "openalex"})
+    record["item"].update(issue="12", abstractNote="private", citationKey="wrong", extra="Citation Key: wrong")
+    records.write_text(json.dumps(data))
+    listed = tmp_path / "list.json"
+    listed.write_text(json.dumps([{"key": "EXISTING", "id": NEW["DOI"], "name": "ignored"}, {"id": NEW["DOI"]}]))
+    command = ("export", "-f", listed, "-r", records)
+    _, plain = run(*command, "-o", tmp_path / "plain")
+    first = plain["results"][0]
+    assert "filled" not in first and "volume" in first["missing_fields"]
+    assert "volume =" not in (tmp_path / "plain/references.bib").read_text()
+
+    out = tmp_path / "filled"
+    code, answer = run(*command, "--fill", "-o", out, "--zip")
+    assert code == 0 and not cli and not zotero.sessions and json.dumps(zotero.items) == original
+    row, repeat = answer["results"]
+    assert repeat == {**row, "same_as": 0}
+    assert row["cite_key"] == first["cite_key"] == "MyKey"
+    assert row["title"] == "My title" and row["missing_fields"] == []
+    assert row["filled"] == {
+        "creators": "crossref",
+        "publicationTitle": "crossref",
+        "date": "crossref",
+        "volume": "openalex",
+        "issue": "crossref",
+    }
+    bib = (out / "references.bib").read_text()
+    assert bib.count("@article") == 1 and "@article{MyKey," in bib
+    assert all(part in bib for part in ("My title", "volume = {620}", "number = {12}", "pages = {1--8}", "Watson"))
+    assert "private" not in bib and "wrong" not in bib
+    with zipfile.ZipFile(tmp_path / "filled.zip") as archive:
+        assert json.loads(archive.read("filled/manifest.json"))["results"] == answer["results"]
+
+
+def test_export_fill_keeps_generated_key_and_filename(zotero, run, records, tmp_path):
+    zotero.put("EXISTING", title="Custom title", DOI=NEW["DOI"])
+    path = tmp_path / "paper.pdf"
+    path.write_bytes(b"%PDF-1.7")
+    zotero.attach("EXISTING", "ATTACH01", path)
+    command = ("export", "EXISTING", "-r", records)
+    _, plain = run(*command, "-o", tmp_path / "plain")
+    _, filled = run(*command, "--fill", "-o", tmp_path / "filled")
+    before, after = plain["results"][0], filled["results"][0]
+    assert before["cite_key"] == after["cite_key"] and before["pdf"] == after["pdf"] == "pdfs/refcustom.pdf"
+    assert after["filled"]["date"] == "lookup" and after["missing_fields"] == []
+
+
+def test_export_fill_skips_title_only_matches_versions_and_lookup_only_papers(zotero, run, tmp_path):
+    zotero.put("NOIDS001", title=NEW["title"])
+    zotero.put("PREPRINT", title="Preprint", itemType="preprint", DOI="10.1000/preprint")
+    zotero.put("VERSION1", title="First version", DOI="10.1000/version", versionNumber="1")
+    records = tmp_path / "new.json"
+    items = [
+        NEW,
+        {**NEW, "DOI": "10.1000/preprint"},
+        {**NEW, "DOI": "10.1000/version", "versionNumber": "2"},
+        {**NEW, "DOI": "10.1000/new"},
+    ]
+    records.write_text(json.dumps({"results": [{"record": {"item": i}} for i in items]}))
+    listed = tmp_path / "list.json"
+    listed.write_text(json.dumps([{"key": "NOIDS001", "id": NEW["DOI"]}, {"key": "PREPRINT"}, {"key": "VERSION1"}, {"id": "10.1000/new"}]))
+    code, answer = run("export", "-f", listed, "-r", records, "--fill", "-o", tmp_path / "out")
+    assert code == 0 and all(row["filled"] == {} for row in answer["results"])
+    assert [row["year"] for row in answer["results"]] == ["", "", "", "2023"]
+    assert answer["results"][1]["type"] == "preprint"
+
+
+def test_export_fill_rejects_competing_lookup_values(zotero, run, records, tmp_path):
+    zotero.put("EXISTING", title="My title", DOI=NEW["DOI"])
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"results": [{"record": {"item": {**NEW, "volume": "99"}}}]}))
+    out = tmp_path / "out"
+    code, answer = run("export", "EXISTING", "-r", records, "-r", other, "--fill", "-o", out)
+    assert code == 1 and answer["problems"][0]["reason"] == "conflict" and not out.exists()

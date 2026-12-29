@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .record import container, extra_field, item_arxiv, item_doi, year
+from .plan import id_pairs, identifiers
+from .record import CONTAINER, container, extra_field, item_arxiv, item_doi, year
 
 STOP = {"a", "an", "the", "on", "in", "of", "for", "and", "to", "with", "from", "by", "at", "is", "are"}
 BIB_TYPES = {
@@ -76,6 +77,40 @@ def cite_keys(items: list[dict]) -> list[str]:
         used.add(key.lower())
         keys.append(key)
     return keys
+
+
+def fill_citation(item: dict, record: dict | None) -> tuple[dict, dict[str, str]]:
+    """Fill an export copy only when the stored item itself identifies the same paper."""
+    if not record:
+        return item, {}
+    source = record["item"]
+    kind = item.get("itemType")
+    stored = identifiers(item)
+    if not kind or kind != source.get("itemType") or not (id_pairs(stored) & id_pairs(identifiers(source))):
+        return item, {}
+    if item.get("versionNumber") and source.get("versionNumber") and item["versionNumber"] != source["versionNumber"]:
+        return item, {}
+
+    # Matching an arXiv paper ignores v1/v2. Explicitly different revisions cannot share metadata.
+    if arxiv := stored.get("arxiv"):
+        refs = " ".join(d.get(k) or "" for d in (item, source) for k in ("archiveID", "url", "DOI", "extra"))
+        if len(set(re.findall(re.escape(arxiv) + r"v(\d+)\b", refs, re.IGNORECASE))) > 1:
+            return item, {}
+
+    fields = {"title", "creators", "date", "volume", "issue", "pages", "place", "ISBN", "ISSN", "url"}
+    if not container(item) and kind in CONTAINER:
+        field = CONTAINER[kind]
+        fields.add("conferenceName" if kind == "conferencePaper" and not source.get(field) else field)
+    if kind in {"book", "bookSection", "conferencePaper"}:
+        fields.add("publisher")
+    if kind in {"bookSection", "conferencePaper"}:
+        fields.add("series")
+    if kind == "report":
+        fields.add("reportNumber")
+    gaps = {k: v for k, v in source.items() if k in fields and v and not item.get(k)}
+    origins = record.get("filled") or {}
+    filled = {k: origins.get(k) or record.get("source") or "lookup" for k in gaps}
+    return {**item, **gaps}, filled
 
 
 def _bib_name(creator: dict) -> str:

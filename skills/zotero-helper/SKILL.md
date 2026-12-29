@@ -17,7 +17,9 @@ The `zotero-helper` commands print facts as JSON; you decide what they mean. Use
     {"id": "10.1038/s41467-023-41948-6", "pdf": "pdfs/deng.pdf", "name": "deng2023"}]
    ```
 
+   Leave `pdf` out when there is no file. If `add` or `export` answers with `problems`, nothing was written: fix those rows and run it again. A paper with several `keys` was skipped because Zotero has copies of it: compare them, put one as `key` in the list, and ask the user when unsure.
+
 5. **Complete Zotero,** only if the user wants that. Show the preview, get a yes, then run it without `--dry-run`. New papers go to the collection `Inbox` unless the user names another with `-c`:
    `zotero-helper add new.json -f list.json --fill --dry-run`
-6. **Package.** One PDF and one citation per paper, no supplements; check `other_pdfs` when a `pdf` is missing. `zotero-helper export -f list.json -r new.json -o ../../exports/YYYYMMDD-HHMMSS --zip`
+6. **Package.** `zotero-helper export -f list.json -r new.json -o ../../exports/YYYYMMDD-HHMMSS --zip`. Zotero stays as it is; `--fill` completes the exported citations from `new.json`. Check that every paper has one PDF and one citation, and look at `other_pdfs` when a `pdf` is missing. Supplements stay out.
 7. **Report** the path, the count, and each gap with its link and the reason. When the user supplies files, add them to `list.json` and export under a new timestamp.

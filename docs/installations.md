@@ -21,10 +21,10 @@ What works with which Zotero:
 
 | Zotero | zotero-helper | zotero-mcp reads | zotero-mcp writes |
 | --- | --- | --- | --- |
-| 7, 8, 9 | all commands; `add --arxiv-pdf` from 7.0.20 | yes | only through zotero.org, with a web API key |
+| 7, 8, 9 | read and export, including `export --fill`. Add new items to an existing collection, with PDFs from 7.0.20 | yes | only through zotero.org, with a web API key |
 | 10 and newer | all commands | yes | directly, after one authorization |
 
-The zotero-helper column follows from Zotero's source code; only a stand-in has been tested so far.
+Creating the collection `Inbox` and completing existing items with `add --fill` go through `zotero-cli`, which comes with zotero-mcp and needs [permission to write](#allow-writing-zotero-10-or-newer). Everything else works without zotero-mcp. Used on a real library with Zotero 11; for older versions the table follows from Zotero's source code.
 
 ## 1. Prepare Zotero
 
@@ -45,7 +45,7 @@ zotero-helper doctor
 
 ### Install the skill
 
-The CLI above runs commands. The optional [zotero-helper skill](../skills/zotero-helper/SKILL.md) teaches Codex or Claude Code to turn a paper list into a folder with PDFs and citations. Only `add --fill` needs zotero-mcp.
+The CLI above runs commands. The optional [zotero-helper skill](../skills/zotero-helper/SKILL.md) teaches Codex or Claude Code to turn a paper list into a folder with PDFs and citations. Install zotero-mcp if you want `add` to create Inbox or `add --fill` to update existing items.
 
 Keep a local checkout for the skill. If you already have one, open its root directory and skip the clone.
 

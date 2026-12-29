@@ -9,7 +9,8 @@
 | `web.py` | HTTP to metadata services: pacing, retries, "not found" versus "no answer" |
 | `metadata.py` | look up by DOI, arXiv id, PMID, or title |
 | `record.py` | what a record looks like and which fields it lacks |
-| `cite.py` | write BibTeX |
+| `plan.py` | match list rows to Zotero and lookup records, check local PDFs and merge repeats before writing |
+| `cite.py` | choose citation keys, fill empty fields in export copies and write BibTeX |
 | `pdf.py` | download PDFs from arXiv |
 | `zotero.py` | read from and add to the running Zotero app |
 
@@ -67,8 +68,8 @@ Requests go out one at a time. Pauses per host: doi.org 0.5 s, Crossref 1 s, arX
 - **Writing through the connector endpoints.** The local API accepts writes only from Zotero 10. The connector's endpoints need no key and work since Zotero 7, but cannot create collections or change existing items.
 - **`zotero-cli` for existing items.** Writing them ourselves would mean a second permission dialog, key storage, and a four-step upload that zotero-mcp already has.
 - **One paper, one PDF, one citation.** Zotero knows which attachment it opens for an item, normally the PDF added first. That fails when a supplement came first, so files named like supporting information are set aside before. This is a rule about names, not content; `other_pdfs` shows what it left out.
-- **One list file.** `add` and `export` read the same list, so what was completed in Zotero and what is packaged cannot drift apart.
+- **One list check.** `plan.prepare` uses the same identifiers as `find` and runs before `add`, its preview, and `export`. It indexes the library and lookup records once. Contradictory identifiers and invalid local files stop the batch. Copies of one paper in Zotero only skip that paper: choosing one is left to the agent, and one untidy item should not hold up a list. Repeated rows point to the first occurrence, even when a later row supplies the file.
+- **Stable citations.** `export` assigns keys before `--fill` can add authors or a date. It fills only a copy of a Zotero item matched by identifier and type. Each new field keeps its lookup source, falling back to the record source and then `lookup`. The manifest and BibTeX use the same copy.
 - **New items are found by a one-time tag.** Zotero does not return the key of a saved item, and titles are not unique, so `add` tags the item with a random mark, looks it up, and replaces the mark with the real tags.
 - **PDFs only from arXiv.** Every paper there is open, and `export.arxiv.org` is meant for programs. Publishers need access rights and block scripts.
-- **`add` refuses known identifiers.** This is the one check that is not left to the agent, because duplicates in a library are tedious to undo. `plan_import` decides it from plain dicts, and both the preview and the import follow its plan. `find` compares identifiers with the same function.
 - **Flat modules, no plug-ins for sources.** Two sources do not need a framework. Logic leaves `cli.py` when a second command needs it or when it deserves a test of its own.

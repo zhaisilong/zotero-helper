@@ -14,13 +14,14 @@ import unicodedata
 from pathlib import Path
 
 from . import HelperError, __version__
-from .cite import bibtex, cite_keys, own_cite_key
+from .cite import bibtex, cite_keys, fill_citation, own_cite_key
 from .ids import find_ids
 from .metadata import Resolver
 from .pdf import arxiv_pdf, arxiv_url, save_arxiv_pdf
+from .plan import InvalidPlan, identifiers, prepare
 from .record import missing_fields, summary
 from .web import Unavailable, Web
-from .zotero import INBOX, Unfinished, Zotero, find, id_pairs, identifiers, plan_import
+from .zotero import INBOX, Unfinished, Zotero, find
 
 
 def _queries(args) -> list[str]:
@@ -89,71 +90,78 @@ def lookup(args) -> dict:
 
 
 def _records(path: str) -> list[dict]:
-    """The items of a file written by `lookup -o`."""
+    """Keep the record together with its source information."""
     try:
-        return [r["record"]["item"] for r in json.loads(Path(path).read_text(encoding="utf-8"))["results"] if "record" in r]
+        records = [r["record"] for r in json.loads(Path(path).read_text(encoding="utf-8"))["results"] if "record" in r]
+        if not all(isinstance(r["item"], dict) for r in records):
+            raise ValueError("Invalid item")
+        return records
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise HelperError(f"{path} is not a file written by `lookup -o`: {error}") from error
 
 
 def add(args) -> dict:
     zotero, web = Zotero(), Web()
-    records = [item for path in args.records for item in _records(path)]
-    entries = _list(args.file) if args.file else [{"item": item} for item in records]
-    if not entries:
+    records = [record for path in args.records for record in _records(path)]
+    entries = _list(args.file) if args.file else None
+    if not (entries if entries is not None else records):
         raise HelperError("Give a lookup file, a list with -f, or both.")
     library = {i["key"]: i["data"] for i in zotero.items()}
-    for entry in entries:
-        if "item" not in entry:
-            if entry.get("id") and not entry.get("key") and not _held(entry["id"], {str(n): i for n, i in enumerate(records)}):
-                entry["key"] = _held(entry["id"], library)  # no record, but maybe a PDF for an item that is there
-            entry["item"] = _record_for(entry, records, library)
-        if entry.get("key") and entry["key"] not in library:
-            raise HelperError(f"{entry['key']} is not in My Library")
-    target = zotero.target_id(args.collection) if args.collection else None  # a typo must stop it before anything is written
-    plan = plan_import([e["item"] or library[e["key"]] for e in entries], [{"key": k, "data": d} for k, d in library.items()])
+    plan = prepare(entries, records, library)
+    target = zotero.target_id(args.collection) if args.collection else None
     paths = zotero.collections() if library else {}
     answer: dict = {"collection": args.collection}
     if not args.collection:
         inbox = zotero.inbox()
         answer = {"collection": inbox["path"] if inbox else INBOX}
         target = inbox["id"] if inbox else None
-        if not inbox and any(step["status"] == "would_add" for step in plan):
+        if not inbox and any(not (step.keys() & {"same_as", "copies"}) and not step["key"] for step in plan):
             answer["creates_collection"] = True
             if not args.dry_run:
                 target = zotero.create_inbox()
     outcome: list[dict] = []
-    for entry, planned in zip(entries, plan, strict=True):
-        step = {"status": "exists", "key": entry["key"]} if entry.get("key") else planned
-        row, item = dict(step), entry["item"]
-        if step["status"] == "repeated":
-            row["key"] = outcome[step["same_as"]]["key"]  # empty when the first one failed
-        elif step["status"] == "exists":
-            # It may not be where the caller wants it; moving it is their decision
-            row["collections"] = [paths[c] for c in library[step["key"]].get("collections", []) if c in paths]
-            if args.fill:
-                row.update(_fill(zotero, web, entry, step["key"], args))
-        elif step["status"] == "would_add" and not args.dry_run:
-            row.update(_import(zotero, web, entry, target, args))
+    for step in plan:
+        if "same_as" in step:
+            first = outcome[step["same_as"]]
+            row = {"status": "repeated", "key": first["key"], **step}
+            source = plan[step["same_as"]]
+        else:
+            source = step
+            key = step["key"]
+            if "copies" in step:
+                row = {"status": "exists", "key": None, "keys": step["copies"]}
+            elif key:
+                row = {"status": "exists", "key": key, "collections": [paths[c] for c in library[key].get("collections", []) if c in paths]}
+                if args.fill:
+                    row.update(_fill(zotero, web, step, key, args))
+            else:
+                row = {"status": "would_add", "key": None}
+                row.update(_import(zotero, web, step, target, args))
         if not args.dry_run:
             print(f"{len(outcome)}: {row['status']} {row['key'] or ''}", file=sys.stderr, flush=True)
-        outcome.append({**row, **summary(item or library[step["key"]])})
+        held = source["key"] or source.get("copies", [None])[0]
+        item = library[held] if held else source["record"]["item"]
+        outcome.append({**row, **summary(item)})
     return {**answer, "results": outcome}
 
 
 def _import(zotero: Zotero, web: Web, entry: dict, target: str, args) -> dict:
     """Add one planned item. Problems are returned, so that the items before and after it are still reported."""
+    item, path = entry["record"]["item"], entry["pdf"]
+    arxiv = identifiers(item).get("arxiv") if args.arxiv_pdf else None
+    if args.dry_run:
+        return {"pdf": False, "pdf_from": str(path or arxiv_url(arxiv))} if path or arxiv else {"pdf": False}
     row: dict = {"status": "added", "key": None, "pdf": False}
     content = None
     try:
-        if path := _pdf_path(entry):
-            content = path.read_bytes(), entry["item"].get("url") or path.name
-        elif args.arxiv_pdf and (arxiv := identifiers(entry["item"]).get("arxiv")):
+        if path:
+            content = path.read_bytes(), item.get("url") or path.name
+        elif arxiv:
             content = arxiv_pdf(web, arxiv), arxiv_url(arxiv)
     except (HelperError, OSError) as error:
         row["pdf_error"] = str(error)
     try:
-        row["key"], problem = zotero.add(entry["item"], target, args.tag, content)
+        row["key"], problem = zotero.add(item, target, args.tag, content)
     except HelperError as error:
         return {**row, "status": "unfinished" if isinstance(error, Unfinished) else "failed", "error": str(error)}
     if problem:
@@ -166,7 +174,7 @@ def _fill(zotero: Zotero, web: Web, entry: dict, key: str, args) -> dict:
     """Complete an existing item: only fields that are empty, and a PDF only when it has none."""
     row: dict = {}
     data = zotero.item(key)["data"]
-    record = entry["item"] or {}
+    record = entry["record"]["item"] if entry["record"] else {}
     if gaps := zotero.gaps(data, record):
         row["fields"] = gaps
         if not args.dry_run:
@@ -181,7 +189,7 @@ def _fill(zotero: Zotero, web: Web, entry: dict, key: str, args) -> dict:
         return row
     row["pdf"] = False
     try:
-        path = _pdf_path(entry)
+        path = entry["pdf"]
         if args.dry_run:
             return {**row, "pdf_from": str(path or arxiv_url(arxiv))}
         with tempfile.TemporaryDirectory() as scratch:
@@ -192,16 +200,6 @@ def _fill(zotero: Zotero, web: Web, entry: dict, key: str, args) -> dict:
     except (HelperError, OSError) as error:
         row["pdf_error"] = str(error)
     return row
-
-
-def _pdf_path(entry: dict) -> Path | None:
-    """The PDF named in the list, checked."""
-    if not entry.get("pdf"):
-        return None
-    path, error = _given_pdf(entry["pdf"])
-    if error:
-        raise HelperError(f"{error['reason']}: {error['error']}")
-    return path
 
 
 def pdf(args) -> dict:
@@ -239,54 +237,52 @@ def _list(path: str) -> list[dict]:
     both, which says that this record belongs to that item. "pdf" and "name" are optional."""
     try:
         entries = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-        assert isinstance(entries, list) and all(isinstance(e, dict) for e in entries)
-    except (OSError, ValueError, AssertionError) as error:
+        if not isinstance(entries, list):
+            raise TypeError("expected a list")
+    except (OSError, TypeError, ValueError) as error:
         raise HelperError(f"{path} is not a JSON list of objects: {error}") from error
-    for number, entry in enumerate(entries, 1):
-        if not (entry.get("key") or entry.get("id")) or set(entry) - {"key", "id", "pdf", "name"}:
-            raise HelperError(f"Entry {number} needs key or id, and may have pdf and name: {entry}")
     return entries
 
 
-def _record_for(entry: dict, records: list[dict], library: dict[str, dict]) -> dict | None:
-    """The looked-up record of a list entry; None when an item is given by key and has no record."""
-    ids = id_pairs(find_ids(entry["id"]) if entry.get("id") else identifiers(library.get(entry["key"], {})))
-    item = next((i for i in records if ids & id_pairs(identifiers(i))), None)
-    if not item and not entry.get("key"):
-        raise HelperError(f"{entry['id']} is neither in Zotero nor in a lookup file")
-    return item
-
-
 def export(args) -> dict:
+    if args.fill and not args.records:
+        raise HelperError("export --fill requires -r STEM.json from lookup.")
     out = Path(args.output)
     archive = out.with_name(out.name + ".zip")
     if out.exists() and (not out.is_dir() or any(out.iterdir())) or args.zip and archive.exists():
         raise HelperError(f"{out} or its .zip already exists. Choose another name.")
-    wanted = [{"key": key} for key in dict.fromkeys(args.keys)] + (_list(args.file) if args.file else [])
+    # The list comes first, so that a reported row is the row in the file
+    wanted = (_list(args.file) if args.file else []) + [{"key": key} for key in dict.fromkeys(args.keys)]
     if not wanted:
         raise HelperError("Give Zotero item keys, or a list with -f.")
-    records = [item for path in args.records for item in _records(path)]
+    records = [record for path in args.records for record in _records(path)]
     zotero = Zotero()
-    library = {} if all(entry.get("key") for entry in wanted) else {i["key"]: i["data"] for i in zotero.items()}
-    # Read everything first, so that a failure leaves no half-written folder
+    library = {i["key"]: i["data"] for i in zotero.items()}
+    plan = prepare(wanted, records, library)
     papers: list[dict] = []
-    first: dict = {}  # paper -> position; a paper listed twice is still one PDF and one citation
-    for position, entry in enumerate(wanted):
-        key = entry.get("key") or _held(entry["id"], library)
-        item = zotero.item(key)["data"] if key else _record_for(entry, records, {})
-        same = first.setdefault(key or frozenset(id_pairs(identifiers(item))), position)
-        if same != position:
-            papers.append({"same_as": same})
+    for step in plan:
+        if "same_as" in step:
+            papers.append(step)
             continue
-        if entry.get("name") and not own_cite_key(item):  # one name for the file and for \\cite{}
-            item = {**item, "citationKey": re.sub(r"[\s{}(),\"#%'=~\\]+", "_", entry["name"]).strip("_")}
-        if entry.get("pdf"):
-            source, error, others = *_given_pdf(entry["pdf"]), []
-        else:
-            source, error, others = zotero.main_pdf(key) if key else (None, None, [])
-        papers.append({"key": key, "item": item, "source": source, "error": error, "others": others})
-    items = [p["item"] for p in papers if "item" in p]
-    cite = cite_keys(items)
+        if "copies" in step:
+            papers.append({"skipped": step["copies"], "summary": summary(library[step["copies"][0]])})
+            continue
+        key = step["key"]
+        item = library[key] if key else step["record"]["item"]
+        if step["name"] and not own_cite_key(item):
+            item = {**item, "citationKey": re.sub(r"[\s{}(),\"#%'=~\\]+", "_", step["name"]).strip("_")}
+        source, error, others = step["pdf"], None, []
+        if key and not source:
+            source, error, others = zotero.main_pdf(key)
+        papers.append(
+            {"key": key, "item": item, "record": step["record"] if key else None, "source": source, "error": error, "others": others}
+        )
+    # Keep generated citation keys and filenames stable even if authors or dates are filled.
+    unique = [p for p in papers if "item" in p]
+    cite = cite_keys([p["item"] for p in unique])
+    if args.fill:
+        for paper in unique:
+            paper["item"], paper["filled"] = fill_citation(paper["item"], paper["record"])
     names = iter(cite)
     (out / "pdfs").mkdir(parents=True)
     results: list[dict] = []
@@ -294,6 +290,11 @@ def export(args) -> dict:
     for paper in papers:
         if "same_as" in paper:
             results.append({**results[paper["same_as"]], **paper})
+            continue
+        if "skipped" in paper:
+            reason = "Zotero has this paper more than once. Name one of `keys` as `key` in the list."
+            row = {"key": None, "keys": paper["skipped"], "skipped": reason, "cite_key": None, "pdf": None}
+            results.append({**row, **paper["summary"]})
             continue
         cite_key, name = next(names), None
         if paper["source"]:
@@ -308,32 +309,15 @@ def export(args) -> dict:
                 "pdf_error": paper["error"],
                 "other_pdfs": paper["others"],
                 "missing_fields": required + recommended,
+                **({"filled": paper["filled"]} if args.fill else {}),
                 **summary(paper["item"]),
             }
         )
-    (out / "references.bib").write_text(bibtex(items, cite), encoding="utf-8")
+    (out / "references.bib").write_text(bibtex([p["item"] for p in unique], cite), encoding="utf-8")
     (out / "manifest.json").write_text(json.dumps({"results": results}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if args.zip:
         shutil.make_archive(str(out), "zip", root_dir=out.resolve().parent, base_dir=out.name)
     return {"directory": str(out), **({"zip": str(archive)} if args.zip else {}), "results": results}
-
-
-def _held(query: str, items: dict[str, dict]) -> str | None:
-    """The key of the item with this identifier."""
-    ids = id_pairs(find_ids(query))
-    return next((key for key, data in items.items() if ids & id_pairs(identifiers(data))), None)
-
-
-def _given_pdf(name: str) -> tuple[Path | None, dict | None]:
-    path = Path(name).expanduser()
-    try:
-        with path.open("rb") as handle:
-            if b"%PDF-" in handle.read(1024):
-                return path, None
-        reason, problem = "not_a_pdf", str(path)
-    except OSError as error:
-        reason, problem = "not_found" if isinstance(error, FileNotFoundError) else "unreadable", str(error)
-    return None, {"attachment": None, "reason": reason, "error": problem}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -376,6 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "-r", "--records", action="append", default=[], metavar="STEM.json", help="lookup file for papers given by id; repeatable"
     )
+    p.add_argument("--fill", action="store_true", help="fill empty citation fields from -r in the export only. Zotero stays unchanged")
     p.add_argument("--zip", action="store_true", help="also write DIR.zip")
     p.add_argument("-o", "--output", metavar="DIR", required=True, help="new or empty directory")
     return parser
@@ -385,6 +370,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         answer, code = args.run(args), 0
+    except InvalidPlan as error:
+        answer, code = {"error": str(error), "problems": error.problems}, 1
     except (HelperError, OSError) as error:
         answer, code = {"error": str(error)}, 1
     print(json.dumps(answer, ensure_ascii=False, indent=1))

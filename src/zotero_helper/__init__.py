@@ -1,6 +1,6 @@
 """Check a paper list against Zotero, fill the gaps, and export citations with PDFs."""
 
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 
 
 class HelperError(Exception):

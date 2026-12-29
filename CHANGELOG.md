@@ -2,6 +2,16 @@
 
 Format: `## vX.Y.Z - YYYY-MM-DD`, newest first. Start each entry with Added, Changed, Fixed, or Removed, and describe behavior and impact rather than implementation details.
 
+## v0.3.0 - 2026-12-29
+
+- Added `export --fill -r new.json` to fill empty citation fields in the export while preserving Zotero, citation keys and PDF names. Each added field has a source in `filled`. The default export keeps the library's values.
+- Changed: `add`, its preview and `export` check the whole list before writing anything, and report conflicting identifiers and invalid local PDF paths together in `problems`. Rows are numbered as in the list file.
+- Changed: a paper that is in Zotero more than once is skipped, with its copies in `keys`, and the other papers go on. Name one of them as `key` to use it. `export` used to take the first copy without saying so.
+- Changed: `export KEY... -f list.json` puts the papers of the list first.
+- Fixed PMIDs not being found in Zotero's own PMID field, so that `find PMID:...` missed those papers and `add` could import them again.
+- Fixed repeated papers losing a PDF supplied later in the list. Different PDF contents for the same paper now stop the batch.
+- Fixed a supplement being chosen as the main PDF when its filename starts with the full paper title.
+
 ## v0.2.2 - 2026-12-29
 
 - Changed: `export` writes one PDF and one citation per paper. Supplements and further copies stay in Zotero and are listed in `other_pdfs`. A paper listed twice is exported once.
