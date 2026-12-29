@@ -92,22 +92,50 @@ def test_export(zotero, run, tmp_path):
     pdf = tmp_path / "Jumper 等 2021.pdf"
     pdf.write_bytes(b"%PDF-1.7 test")
     zotero.attach("ALPHAFLD", "ATTACH01", pdf)
-    zotero.attach("ALPHAFLD", "ATTACH02", tmp_path / "not synced.pdf")
-    zotero.attach("ALPHAFLD", "ATTACH03", pdf)
+    for key, attachment, path in (("NOTHERE1", "ATTACH02", tmp_path / "not synced.pdf"), ("NOTREAD1", "ATTACH03", pdf)):
+        zotero.put(key, title=key)
+        zotero.attach(key, attachment, path)
     del zotero.files["ATTACH03"]  # Zotero cannot say where it is
     zotero.put("NOPDF001", title="Bare", date="2020", creators=[{"creatorType": "author", "name": "X"}])
-    code, answer = run("export", "ALPHAFLD", "NOPDF001", "-o", tmp_path / "out")
+    code, answer = run("export", "ALPHAFLD", "NOTHERE1", "NOTREAD1", "NOPDF001", "-o", tmp_path / "out")
     assert code == 0
-    first, second = answer["results"]
-    assert first["pdfs"] == ["pdfs/jumper2021highly.pdf"] and first["missing_fields"] == []
-    assert [e["attachment"] for e in first["pdf_errors"]] == ["ATTACH02", "ATTACH03"]
-    assert [e["reason"] for e in first["pdf_errors"]] == ["not_on_this_computer", "unreadable"]
-    assert second["pdfs"] == [] and second["pdf_errors"] == [] and second["missing_fields"] == ["publicationTitle", "volume", "pages"]
-    assert (tmp_path / "out" / first["pdfs"][0]).read_bytes() == b"%PDF-1.7 test"
+    first, away, unreadable, bare = answer["results"]
+    assert first["pdf"] == "pdfs/jumper2021highly.pdf" and first["missing_fields"] == [] and first["pdf_error"] is None
+    assert (away["pdf"], away["pdf_error"]["reason"]) == (None, "not_on_this_computer")
+    assert (unreadable["pdf"], unreadable["pdf_error"]["reason"]) == (None, "unreadable")
+    assert (bare["pdf"], bare["pdf_error"]) == (None, None) and bare["missing_fields"] == ["publicationTitle", "volume", "pages"]
+    assert (tmp_path / "out" / first["pdf"]).read_bytes() == b"%PDF-1.7 test"
     assert "@article{jumper2021highly," in (tmp_path / "out" / "references.bib").read_text()
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["manifest.json", "pdfs", "references.bib"]
     code, answer = run("export", "ALPHAFLD", "-o", tmp_path / "out")
     assert code == 1 and "already exists" in answer["error"]
+
+
+def test_export_leaves_supplements_out_even_when_zotero_opens_them(zotero, run, tmp_path):
+    names = ["AlphaFold2-supplementary.pdf", "Jumper 等 - 2021 - Highly accurate protein structure prediction with .pdf", "translated.pdf"]
+    for number, name in enumerate(names):
+        (tmp_path / name).write_bytes(f"%PDF {number}".encode())
+        zotero.attach("ALPHAFLD", f"ATTACH0{number}", tmp_path / name)
+    zotero.put("ONLYSI01", title="Paper with only a supplement")
+    (tmp_path / "ja5c22620_si_001.pdf").write_bytes(b"%PDF si")
+    zotero.attach("ONLYSI01", "ATTACH09", tmp_path / "ja5c22620_si_001.pdf")
+    _, answer = run("export", "ALPHAFLD", "ONLYSI01", "-o", tmp_path / "out")
+    first, second = answer["results"]
+    assert (tmp_path / "out" / first["pdf"]).read_text() == "%PDF 1" and first["other_pdfs"] == [names[0], names[2]]
+    assert second["pdf"] is None and second["other_pdfs"] == ["ja5c22620_si_001.pdf"]
+    assert len(list((tmp_path / "out" / "pdfs").iterdir())) == 1
+
+
+def test_a_paper_listed_twice_is_one_pdf_and_one_citation(zotero, run, records, tmp_path):
+    (tmp_path / "x.pdf").write_bytes(b"%PDF x")
+    zotero.attach("ALPHAFLD", "ATTACH01", tmp_path / "x.pdf")
+    listed = tmp_path / "list.json"
+    listed.write_text(json.dumps([{"key": "ALPHAFLD"}, {"id": NEW["DOI"]}, {"id": "10.1038/s41586-021-03819-2"}, {"id": NEW["DOI"]}]))
+    _, answer = run("export", "-f", listed, "-r", records, "-o", tmp_path / "out")
+    assert [r.get("same_as") for r in answer["results"]] == [None, None, 0, 1]
+    assert answer["results"][2]["pdf"] == answer["results"][0]["pdf"]
+    assert len(list((tmp_path / "out" / "pdfs").iterdir())) == 1
+    assert (tmp_path / "out" / "references.bib").read_text().count("@article") == 2
 
 
 def test_export_of_an_unknown_key_leaves_nothing_behind(zotero, run, tmp_path):
@@ -142,7 +170,7 @@ def test_names_that_clean_to_the_same_file_do_not_overwrite_each_other(zotero, r
         zotero.put(f"SAMENAM{number}", title="T", citationKey=cite_key)
         zotero.attach(f"SAMENAM{number}", f"FILE{number}", pdf)
     _, answer = run("export", *(f"SAMENAM{n}" for n in range(4)), "-o", tmp_path / "out")
-    names = [r["pdfs"][0] for r in answer["results"]]
+    names = [r["pdf"] for r in answer["results"]]
     assert len({n.casefold() for n in names}) == 4
     assert [(tmp_path / "out" / n).read_text() for n in names] == [f"%PDF {n}" for n in range(4)]
 
@@ -238,18 +266,20 @@ def test_export_of_a_mixed_list_in_its_order_with_its_names(zotero, run, records
     for name in ("own.pdf", "zotero.pdf"):
         (tmp_path / name).write_bytes(b"%PDF-1.7 " + name.encode())
     (tmp_path / "page.pdf").write_text("<html>403</html>")
+    zotero.put("BADPDF01", title="Bad one")
+    zotero.put("BADPDF02", title="Bad two")
     zotero.attach("ALPHAFLD", "ATTACH01", tmp_path / "zotero.pdf")
     listed = tmp_path / "list.json"
     listed.write_text(json.dumps([
         {"id": "https://doi.org/10.1038/S41586-023-06415-8", "pdf": str(tmp_path / "own.pdf"), "name": "rf diffusion"},
         {"key": "ALPHAFLD", "name": "alphafold2"},
-        {"id": NEW["DOI"], "pdf": str(tmp_path / "page.pdf")},
-        {"id": NEW["DOI"], "pdf": str(tmp_path / "gone.pdf")},
+        {"key": "BADPDF01", "pdf": str(tmp_path / "page.pdf")},
+        {"key": "BADPDF02", "pdf": str(tmp_path / "gone.pdf")},
     ]))  # fmt: skip
     code, answer = run("export", "-f", listed, "-r", records, "-o", tmp_path / "refs", "--zip")
     assert code == 0
-    assert [r["pdfs"] for r in answer["results"]] == [["pdfs/rf_diffusion.pdf"], ["pdfs/alphafold2.pdf"], [], []]
-    assert [r["pdf_errors"][0]["reason"] for r in answer["results"][2:]] == ["not_a_pdf", "not_found"]
+    assert [r["pdf"] for r in answer["results"]] == ["pdfs/rf_diffusion.pdf", "pdfs/alphafold2.pdf", None, None]
+    assert [r["pdf_error"]["reason"] for r in answer["results"][2:]] == ["not_a_pdf", "not_found"]
     bib = (tmp_path / "refs" / "references.bib").read_text()
     assert bib.index("{rf_diffusion,") < bib.index("{alphafold2,")
     with zipfile.ZipFile(tmp_path / "refs.zip") as archive:
@@ -395,7 +425,7 @@ def test_the_citation_key_in_zotero_wins_over_the_name_in_the_list(zotero, run, 
     listed.write_text(json.dumps([{"id": "10.1038/s41586-021-03819-2", "name": "af2"}, {"id": NEW["DOI"], "name": "rfd"}]))
     _, answer = run("export", "-f", listed, "-r", records, "-o", tmp_path / "refs")
     first, second = answer["results"]
-    assert (first["key"], first["pdfs"]) == ("ALPHAFLD", ["pdfs/jumperHighlyAccurate2021.pdf"])
+    assert (first["key"], first["pdf"]) == ("ALPHAFLD", "pdfs/jumperHighlyAccurate2021.pdf")
     assert (second["key"], second["cite_key"]) == (None, "rfd")
 
 

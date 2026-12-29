@@ -19,5 +19,5 @@ The `zotero-helper` commands print facts as JSON; you decide what they mean. Use
 
 5. **Complete Zotero,** only if the user wants that. Show the preview, get a yes, then run it without `--dry-run`. New papers go to the collection `Inbox` unless the user names another with `-c`:
    `zotero-helper add new.json -f list.json --fill --dry-run`
-6. **Package.** `zotero-helper export -f list.json -r new.json -o ../../exports/YYYYMMDD-HHMMSS --zip`
+6. **Package.** One PDF and one citation per paper, no supplements; check `other_pdfs` when a `pdf` is missing. `zotero-helper export -f list.json -r new.json -o ../../exports/YYYYMMDD-HHMMSS --zip`
 7. **Report** the path, the count, and each gap with its link and the reason. When the user supplies files, add them to `list.json` and export under a new timestamp.

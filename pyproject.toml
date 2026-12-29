@@ -1,6 +1,6 @@
 [project]
 name = "zotero-helper"
-version = "0.2.1"
+version = "0.2.2"
 description = "Take a paper list, check it against Zotero, fetch what is missing, import it, and export citations with PDFs."
 readme = "README.md"
 license = "MIT"

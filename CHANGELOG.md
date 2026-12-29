@@ -2,6 +2,12 @@
 
 Format: `## vX.Y.Z - YYYY-MM-DD`, newest first. Start each entry with Added, Changed, Fixed, or Removed, and describe behavior and impact rather than implementation details.
 
+## v0.2.2 - 2026-12-29
+
+- Changed: `export` writes one PDF and one citation per paper. Supplements and further copies stay in Zotero and are listed in `other_pdfs`. A paper listed twice is exported once.
+- Changed: `export` answers with `pdf` and `pdf_error` instead of the lists `pdfs` and `pdf_errors`.
+- Changed: `add --fill` attaches the paper when an item has only a supplement.
+
 ## v0.2.1 - 2026-12-29
 
 - Changed: `export` names PDFs and citations after the citation key in Zotero. The name in the list is used only for papers without one.

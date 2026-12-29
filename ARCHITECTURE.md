@@ -66,6 +66,7 @@ Requests go out one at a time. Pauses per host: doi.org 0.5 s, Crossref 1 s, arX
 - **One auxiliary source.** OpenAlex ranked the right paper first for 10 of 10 test titles in December 2026; Crossref's title search missed or misplaced several and limits requests harder.
 - **Writing through the connector endpoints.** The local API accepts writes only from Zotero 10. The connector's endpoints need no key and work since Zotero 7, but cannot create collections or change existing items.
 - **`zotero-cli` for existing items.** Writing them ourselves would mean a second permission dialog, key storage, and a four-step upload that zotero-mcp already has.
+- **One paper, one PDF, one citation.** Zotero knows which attachment it opens for an item, normally the PDF added first. That fails when a supplement came first, so files named like supporting information are set aside before. This is a rule about names, not content; `other_pdfs` shows what it left out.
 - **One list file.** `add` and `export` read the same list, so what was completed in Zotero and what is packaged cannot drift apart.
 - **New items are found by a one-time tag.** Zotero does not return the key of a saved item, and titles are not unique, so `add` tags the item with a random mark, looks it up, and replaces the mark with the real tags.
 - **PDFs only from arXiv.** Every paper there is open, and `export.arxiv.org` is meant for programs. Publishers need access rights and block scripts.

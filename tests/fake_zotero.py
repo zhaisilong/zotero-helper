@@ -63,7 +63,9 @@ class FakeZotero:
                 if parts[0] in fake.items and parts[1:] == ["children"]:
                     return self.reply(200, fake.children.get(parts[0], []))
                 if parts[0] in fake.items:
-                    return self.reply(200, fake.items[parts[0]])
+                    pdfs = [c["key"] for c in fake.children.get(parts[0], [])]  # Zotero opens the oldest PDF
+                    links = {"attachment": {"href": f"http://localhost/api/users/0/items/{pdfs[0]}"}} if pdfs else {}
+                    return self.reply(200, {**fake.items[parts[0]], "links": links})
                 if parts[1:] == ["file", "view", "url"] and parts[0] in fake.files:
                     return self.reply(200, fake.files[parts[0]].encode(), "text/plain")
                 return self.reply(404, b"Not found", "text/plain")
@@ -110,6 +112,6 @@ class FakeZotero:
         self.items[key] = {"key": key, "data": {"key": key, "itemType": "journalArticle", **data}}
 
     def attach(self, parent, key, path, **data):
-        child = {"itemType": "attachment", "contentType": "application/pdf", "linkMode": "imported_file", **data}
+        child = {"itemType": "attachment", "contentType": "application/pdf", "linkMode": "imported_file", "filename": path.name, **data}
         self.children.setdefault(parent, []).append({"key": key, "data": child})
         self.files[key] = path.as_uri()

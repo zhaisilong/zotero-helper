@@ -58,7 +58,7 @@ Metadata comes from doi.org, which asks the agency that registered the DOI. Open
 
 ### Export
 
-A list can mix items in Zotero with papers that are not, and with PDFs from your disk. Each PDF is named after the citation key in Zotero, the same one as in the BibTeX file. Papers without such a key get the name you give in the list. PDFs that Zotero lists but that could not be read are in `pdf_errors`, so an item without a PDF and an unreadable file are not confused.
+A list can mix items in Zotero with papers that are not, and with PDFs from your disk. Each PDF is named after the citation key in Zotero, the same one as in the BibTeX file. Papers without such a key get the name you give in the list. One paper gives one PDF and one citation: supplements and further copies stay in Zotero and are listed in `other_pdfs`. A PDF that could not be read is reported in `pdf_error`, so it is not confused with a missing one.
 
 ### Settings
 
@@ -71,7 +71,7 @@ Both are optional environment variables; [Installation](docs/installations.md#4-
 
 ## Known issues
 
-- `doctor`, `find`, and `export` have been used on a real library with Zotero 11. `add` and `--fill` have only been tested against a stand-in; try them on a test collection first.
+- `doctor`, `find`, `export`, and adding new papers have been used on a real library with Zotero 11. Completing existing items with `--fill` has not.
 - PDFs are downloaded only from arXiv. Get others in Zotero, where your institution's access applies, then export. See [ideas for later](docs/future.md).
 - Only My Library is used, not group libraries.
 - `add` creates only the collection `Inbox`, its default; one named with `-c` must exist.

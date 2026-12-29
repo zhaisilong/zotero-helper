@@ -68,7 +68,7 @@ Running it again adds nothing twice. Records without any identifier are the exce
 
 ## export
 
-The PDF, the BibTeX entry, and `cite_key` share one name: the citation key in Zotero, else `name`.
+One paper gives one PDF and one citation. The PDF, the BibTeX entry, and `cite_key` share one name: the citation key in Zotero, else `name`.
 
 `zotero-helper export -f list.json -r new.json -o refs --zip`, or `zotero-helper export KEY... -o refs` for items in Zotero.
 
@@ -77,7 +77,14 @@ refs/pdfs/deng2023.pdf   references.bib   manifest.json
 refs.zip                 the same folder
 ```
 
-The directory must be new or empty. An empty `pdfs` with empty `pdf_errors` means that there is no PDF. Otherwise `reason` says why it is missing: `not_on_this_computer` (Zotero has to sync it first), `unreadable`, `not_found`, or `not_a_pdf`, which is often a saved error page.
+The directory must be new or empty.
+
+| Field | Meaning |
+| --- | --- |
+| `pdf` | the paper's PDF, or null |
+| `pdf_error` | why a PDF could not be used; `reason` is `not_on_this_computer` (Zotero has to sync it first), `unreadable`, `not_found`, or `not_a_pdf`, which is often a saved error page. Null together with `pdf` means that there is no PDF |
+| `other_pdfs` | PDFs of the item that were left out: supplements, recognized by their names, and further copies. If the paper itself is among them, name it as `pdf` in the list |
+| `same_as` | the paper was listed before, at this position counted from 0 |
 
 ## Next to zotero-mcp
 

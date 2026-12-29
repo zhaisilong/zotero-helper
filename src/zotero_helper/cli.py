@@ -174,7 +174,7 @@ def _fill(zotero: Zotero, web: Web, entry: dict, key: str, args) -> dict:
                 zotero.fill(key, gaps)
             except HelperError as error:
                 row["fill_error"] = str(error)
-    if zotero.pdfs(key) != ([], []):
+    if zotero.main_pdf(key)[:2] != (None, None):
         return row
     arxiv = identifiers({**record, **data}).get("arxiv") if args.arxiv_pdf else None
     if not entry.get("pdf") and not arxiv:
@@ -187,7 +187,7 @@ def _fill(zotero: Zotero, web: Web, entry: dict, key: str, args) -> dict:
         with tempfile.TemporaryDirectory() as scratch:
             path = path or save_arxiv_pdf(web, arxiv, Path(scratch))[0]
             name = cite_keys([{**record, **data}])[0]
-            zotero.attach(key, path, _file_names(name, 1, set())[0])
+            zotero.attach(key, path, _pdf_name(name, set()))
         row["pdf"] = True
     except (HelperError, OSError) as error:
         row["pdf_error"] = str(error)
@@ -198,10 +198,10 @@ def _pdf_path(entry: dict) -> Path | None:
     """The PDF named in the list, checked."""
     if not entry.get("pdf"):
         return None
-    paths, errors = _given_pdf(entry["pdf"])
-    if errors:
-        raise HelperError(f"{errors[0]['reason']}: {errors[0]['error']}")
-    return paths[0]
+    path, error = _given_pdf(entry["pdf"])
+    if error:
+        raise HelperError(f"{error['reason']}: {error['error']}")
+    return path
 
 
 def pdf(args) -> dict:
@@ -220,20 +220,18 @@ def pdf(args) -> dict:
     return {"results": results}
 
 
-def _file_names(cite_key: str, count: int, taken: set[str]) -> list[str]:
-    """PDF names from a citation key. Cleaning can make two keys alike, and macOS and Windows
+def _pdf_name(cite_key: str, taken: set[str]) -> str:
+    """A file name from a citation key. Cleaning can make two keys alike, and macOS and Windows
     ignore case, so a number is added until the name is free."""
     stem = "".join(c if c.isalnum() or c in "._-" else "_" for c in cite_key)
-    names: list[str] = []
     number = 1
-    while len(names) < count:
+    while True:
         name = f"{stem}{f'-{number}' if number > 1 else ''}.pdf"
-        number += 1
         folded = unicodedata.normalize("NFC", name).casefold()
         if folded not in taken:
             taken.add(folded)
-            names.append(name)
-    return names
+            return name
+        number += 1
 
 
 def _list(path: str) -> list[dict]:
@@ -271,31 +269,46 @@ def export(args) -> dict:
     zotero = Zotero()
     library = {} if all(entry.get("key") for entry in wanted) else {i["key"]: i["data"] for i in zotero.items()}
     # Read everything first, so that a failure leaves no half-written folder
-    keys, items, files = [], [], []
-    for entry in wanted:
+    papers: list[dict] = []
+    first: dict = {}  # paper -> position; a paper listed twice is still one PDF and one citation
+    for position, entry in enumerate(wanted):
         key = entry.get("key") or _held(entry["id"], library)
         item = zotero.item(key)["data"] if key else _record_for(entry, records, {})
+        same = first.setdefault(key or frozenset(id_pairs(identifiers(item))), position)
+        if same != position:
+            papers.append({"same_as": same})
+            continue
         if entry.get("name") and not own_cite_key(item):  # one name for the file and for \\cite{}
             item = {**item, "citationKey": re.sub(r"[\s{}(),\"#%'=~\\]+", "_", entry["name"]).strip("_")}
-        keys.append(key)
-        items.append(item)
-        files.append(_given_pdf(entry["pdf"]) if entry.get("pdf") else zotero.pdfs(key) if key else ([], []))
+        if entry.get("pdf"):
+            source, error, others = *_given_pdf(entry["pdf"]), []
+        else:
+            source, error, others = zotero.main_pdf(key) if key else (None, None, [])
+        papers.append({"key": key, "item": item, "source": source, "error": error, "others": others})
+    items = [p["item"] for p in papers if "item" in p]
     cite = cite_keys(items)
+    names = iter(cite)
     (out / "pdfs").mkdir(parents=True)
-    results, taken = [], set()
-    for key, item, cite_key, (sources, errors) in zip(keys, items, cite, files, strict=True):
-        names = [f"pdfs/{name}" for name in _file_names(cite_key, len(sources), taken)]
-        for source, name in zip(sources, names, strict=True):
-            shutil.copyfile(source, out / name)
-        required, recommended = missing_fields(item)
+    results: list[dict] = []
+    taken: set[str] = set()
+    for paper in papers:
+        if "same_as" in paper:
+            results.append({**results[paper["same_as"]], **paper})
+            continue
+        cite_key, name = next(names), None
+        if paper["source"]:
+            name = f"pdfs/{_pdf_name(cite_key, taken)}"
+            shutil.copyfile(paper["source"], out / name)
+        required, recommended = missing_fields(paper["item"])
         results.append(
             {
-                "key": key,
+                "key": paper["key"],
                 "cite_key": cite_key,
-                "pdfs": names,
-                "pdf_errors": errors,
+                "pdf": name,
+                "pdf_error": paper["error"],
+                "other_pdfs": paper["others"],
                 "missing_fields": required + recommended,
-                **summary(item),
+                **summary(paper["item"]),
             }
         )
     (out / "references.bib").write_text(bibtex(items, cite), encoding="utf-8")
@@ -311,16 +324,16 @@ def _held(query: str, items: dict[str, dict]) -> str | None:
     return next((key for key, data in items.items() if ids & id_pairs(identifiers(data))), None)
 
 
-def _given_pdf(name: str) -> tuple[list[Path], list[dict]]:
+def _given_pdf(name: str) -> tuple[Path | None, dict | None]:
     path = Path(name).expanduser()
     try:
         with path.open("rb") as handle:
             if b"%PDF-" in handle.read(1024):
-                return [path], []
+                return path, None
         reason, problem = "not_a_pdf", str(path)
     except OSError as error:
         reason, problem = "not_found" if isinstance(error, FileNotFoundError) else "unreadable", str(error)
-    return [], [{"attachment": None, "reason": reason, "error": problem}]
+    return None, {"attachment": None, "reason": reason, "error": problem}
 
 
 def build_parser() -> argparse.ArgumentParser:

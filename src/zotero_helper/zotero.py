@@ -21,7 +21,7 @@ import requests
 
 from . import HelperError, __version__
 from .cite import SKIP_TYPES
-from .ids import closeness, find_ids, similarity
+from .ids import closeness, find_ids, norm, similarity
 from .record import extra_field, item_arxiv, item_doi, summary
 
 DEFAULT_URL = "http://127.0.0.1:23119"
@@ -71,24 +71,30 @@ class Zotero:
     def item(self, key: str) -> dict:
         return self._api(f"/items/{key}")
 
-    def pdfs(self, key: str) -> tuple[list[Path], list[dict]]:
-        """(readable PDF files, PDF attachments that could not be read and why)."""
-        paths, errors = [], []
-        for child in self._api(f"/items/{key}/children"):
-            data = child["data"]
-            if data.get("contentType") != "application/pdf" or data.get("linkMode") == "linked_url":
-                continue
-            try:
-                url = self._request("GET", f"/api/users/0/items/{child['key']}/file/view/url").text.strip()
-            except HelperError as error:
-                errors.append({"attachment": child["key"], "reason": "unreadable", "error": str(error)})
-                continue
-            path = Path(url2pathname(urlsplit(url).path) if os.name == "nt" else unquote(urlsplit(url).path))
-            if path.is_file():
-                paths.append(path)
-            else:
-                errors.append({"attachment": child["key"], "reason": "not_on_this_computer", "error": str(path)})
-        return paths, errors
+    def main_pdf(self, key: str) -> tuple[Path | None, dict | None, list[str]]:
+        """(the paper's PDF, why it could not be read, names of the other PDFs).
+
+        Supplements are set aside by name. Of the rest, it is the one Zotero opens for the item.
+        """
+        item = self.item(key)
+        found = [
+            c for c in self._api(f"/items/{key}/children")
+            if c["data"].get("contentType") == "application/pdf" and c["data"].get("linkMode") != "linked_url"
+        ]  # fmt: skip
+        papers = [c for c in found if not is_supplement(_file_name(c), item["data"].get("title"))]
+        opened = ((item.get("links") or {}).get("attachment") or {}).get("href", "").rsplit("/", 1)[-1]
+        chosen = min(papers, key=lambda c: (c["key"] != opened, c["data"].get("dateAdded", "")), default=None)
+        others = [_file_name(c) for c in found if c is not chosen]
+        if not chosen:
+            return None, None, others
+        try:
+            url = self._request("GET", f"/api/users/0/items/{chosen['key']}/file/view/url").text.strip()
+        except HelperError as error:
+            return None, {"attachment": chosen["key"], "reason": "unreadable", "error": str(error)}, others
+        path = Path(url2pathname(urlsplit(url).path) if os.name == "nt" else unquote(urlsplit(url).path))
+        if not path.is_file():
+            return None, {"attachment": chosen["key"], "reason": "not_on_this_computer", "error": str(path)}, others
+        return path, None, others
 
     def collections(self) -> dict[str, str]:
         """Collection key -> path."""
@@ -205,8 +211,26 @@ class Zotero:
     def attach(self, key: str, path: Path, name: str) -> None:
         """Attach a PDF to an existing item."""
         zotero_cli("attach", key, "--file", str(path), "--filename", name)
-        if self.pdfs(key) == ([], []):
+        if self.main_pdf(key)[:2] == (None, None):
             raise HelperError("no PDF on the item after attaching it")
+
+
+# How publishers and authors name supporting information: ja5c22620_si_001, advs73503-sup-0001-suppmat,
+# 41586_2021_3819_MOESM1_ESM, anie202213362-s1-afranking_supporting_information, AlphaFold2-supplementary
+SUPPLEMENT = re.compile(
+    r"(?<![a-z])(?:si|esi|(?:mo)?esm|sup(?=[\W_]*\d)|suppl?|supps|suppmat|supplement(?:s|al|ary)?|supporting[\W_]*info[a-z]*)\d*(?![a-z])",
+    re.I,
+)
+
+
+def is_supplement(name: str, title: str | None) -> bool:
+    """Whether a file is named like supporting information, and not after the paper itself."""
+    start = norm(title)[:20]
+    return bool(SUPPLEMENT.search(name)) and not (start and start in norm(name))
+
+
+def _file_name(attachment: dict) -> str:
+    return attachment["data"].get("filename") or attachment["data"].get("title") or attachment["key"]
 
 
 def zotero_cli(*arguments: str) -> None:

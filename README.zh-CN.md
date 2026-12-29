@@ -34,7 +34,7 @@ zotero-helper doctor
 
 ## 命名
 
-PDF 文件名和 BibTeX 引用键一致，以 Zotero 里的引用键为准；没有的才用清单里给的名字。
+一篇论文只导出一个 PDF 和一条引文，补充材料（SI）不导出，名字列在 `other_pdfs` 里。PDF 文件名和 BibTeX 引用键一致，以 Zotero 里的引用键为准；没有的才用清单里给的名字。
 
 ## 补全文库
 
@@ -50,7 +50,7 @@ PDF 文件名和 BibTeX 引用键一致，以 Zotero 里的引用键为准；没
 
 ## 已知限制
 
-- `doctor`、`find`、`export` 已在 Zotero 11 的真实文库上用过；`add` 和 `--fill` 目前只在模拟的 Zotero 上测试过，第一次请先用测试分类。
+- `doctor`、`find`、`export` 和导入新论文已在 Zotero 11 的真实文库上用过；`--fill` 补全已有条目还没有。
 - 只从 arXiv 下载 PDF，附加到 Zotero 需要 7.0.20 以上。其他论文请在 Zotero 里用自己的权限获取，再导出。
 - 只处理“我的文库”，不含群组文库。
 - 不指定分类时，新条目放进 `Inbox`，没有会自动新建；用 `-c` 指定的分类要先建好。

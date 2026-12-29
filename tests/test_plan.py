@@ -1,6 +1,8 @@
 """Deciding what to add needs only dicts: no Zotero, not even a fake one."""
 
-from zotero_helper.zotero import find, plan_import
+import pytest
+
+from zotero_helper.zotero import find, is_supplement, plan_import
 
 
 def item(doi="", **data):
@@ -43,3 +45,28 @@ def test_identifiers_of_different_items_are_a_conflict():
 def test_a_bare_arxiv_number_is_seen_next_to_another_url():
     library = [held("KEY1", archiveID="2202.08320", url="https://example.org/item")]
     assert find(library, "arXiv:2202.08320")[0]["key"] == "KEY1"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("ja5c22620_si_001.pdf", True),
+        ("ja060943h_si_001 (1).pdf", True),
+        ("advs73503-sup-0001-suppmat.pdf", True),
+        ("supplementary_files-250829_bbaf488.pdf", True),
+        ("anie202213362-s1-afranking_supporting_information.pdf", True),
+        ("NeurIPS-2022-recipe-Supplemental-Conference.pdf", True),
+        ("ppi_landscapes_BiB_supps_bbac165.pdf", True),
+        ("41586_2021_3819_MOESM1_ESM.pdf", True),
+        ("Zhai 等 - 2023 - PepScaf Harnessing Machine Learning with In Vitro.pdf", False),
+        ("What is a support vector machine.pdf", False),
+        ("Silong 2024 supported peptide design.pdf", False),
+        ("d5dd00348b.pdf", False),
+    ],
+)
+def test_supplement_names(name, expected):
+    assert is_supplement(name, "Some paper") is expected
+
+
+def test_a_file_named_after_its_paper_is_not_a_supplement():
+    assert not is_supplement("Lee - 2020 - Dietary supplements in adults.pdf", "Dietary supplements in adults: a review")
