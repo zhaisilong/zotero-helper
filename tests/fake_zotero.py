@@ -15,12 +15,14 @@ class FakeZotero:
         self.attached: dict[str, bytes] = {}
         self.before_reply = lambda: None  # what somebody else does right after an item is saved
         self.stores_files = True
+        self.cannot_file = False
         self.api_enabled = True
         self.targets = [
             {"id": "L1", "name": "My Library", "level": 0},
             {"id": "C1", "name": "Projects", "level": 1},
             {"id": "C2", "name": "Reading", "level": 2},
             {"id": "C3", "name": "Reading", "level": 1},
+            {"id": "C4", "name": "Inbox", "level": 1},
             {"id": "L2", "name": "Lab group", "level": 0},
             {"id": "C9", "name": "Shared", "level": 1},
         ]
@@ -46,6 +48,14 @@ class FakeZotero:
                     return self.reply(200, b"Zotero is running", "text/html")
                 if not fake.api_enabled:
                     return self.reply(403, b"Local API is not enabled", "text/plain")
+                if url.path == "/api/itemTypeFields":
+                    fields = {"document": ["title", "date", "url", "abstractNote"]}.get(
+                        query["itemType"], ["title", "date", "url", "DOI", "volume", "pages"]
+                    )
+                    return self.reply(200, [{"field": f, "localized": f} for f in fields])
+                if url.path == "/api/users/0/collections":  # here a collection's key is its target id
+                    paths = {"C1": ("Projects", False), "C2": ("Reading", "C1"), "C3": ("Reading", False)}
+                    return self.reply(200, [{"key": k, "data": {"name": n, "parentCollection": p}} for k, (n, p) in paths.items()])
                 parts = url.path.removeprefix("/api/users/0/items/").split("/")
                 if parts == ["top"]:
                     items = [i for i in fake.items.values() if query.get("tag") in (None, *(t["tag"] for t in i["data"].get("tags", [])))]
@@ -83,6 +93,8 @@ class FakeZotero:
                     fake.sessions[data["sessionID"]] = keys
                     fake.before_reply()
                     return self.reply(201)
+                if self.path == "/connector/updateSession" and fake.cannot_file:
+                    return self.reply(503, {"error": "simulated outage"})
                 if self.path == "/connector/updateSession":
                     tags = [{"tag": t} for t in data["tags"].split(",") if t]  # Zotero 7 fails on a list
                     for key in fake.sessions[data["sessionID"]]:

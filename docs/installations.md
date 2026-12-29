@@ -43,6 +43,43 @@ zotero-helper doctor
 
 `doctor` prints the Zotero version, the number of items, and your collections. To get later changes, run `uv tool install --reinstall git+https://github.com/zhaisilong/zotero-helper`.
 
+### Install the skill
+
+The CLI above runs commands. The optional [zotero-helper skill](../skills/zotero-helper/SKILL.md) teaches Codex or Claude Code to turn a paper list into a folder with PDFs and citations. Only `add --fill` needs zotero-mcp.
+
+Keep a local checkout for the skill. If you already have one, open its root directory and skip the clone.
+
+```sh
+git clone https://github.com/zhaisilong/zotero-helper.git
+cd zotero-helper
+```
+
+On macOS or Linux, link the folder into your [Codex user skills directory](https://developers.openai.com/codex/skills/). For Claude Code, replace the first line with `skills_dir="$HOME/.claude/skills"`. If your Codex already uses `~/.codex/skills`, use `skills_dir="$HOME/.codex/skills"`. Use only one location per tool. If you have a standalone copy, move it outside the skills directory first to preserve your edits.
+
+```sh
+skills_dir="$HOME/.agents/skills"
+src="$PWD/skills/zotero-helper"
+test -r "$src/SKILL.md" &&
+  mkdir -p "$skills_dir" &&
+  ln -s "$src" "$skills_dir/" &&
+  readlink "$skills_dir/zotero-helper"
+```
+
+The last line should print the skill directory inside your checkout. Try this read-only request.
+
+> Use the zotero-helper skill to check whether DOI 10.1038/s41586-021-03819-2 is in my library. Stop after checking.
+
+If the skill does not appear, restart the agent.
+
+**Updates.** Keep the checkout in place. The repository owns `skills/zotero-helper/`. Make edits there and run `git pull --ff-only` in the checkout to get upstream changes. The link picks up changes automatically. Update the CLI separately with the `uv tool install --reinstall` command above.
+
+To remove just the link, use the same `skills_dir` value as above.
+
+```sh
+link="${skills_dir:?Set skills_dir first}/zotero-helper"
+[ -L "$link" ] && unlink "$link"
+```
+
 ## 3. Install zotero-mcp
 
 Always name the version. An unpinned install or `uvx zotero-mcp-server` takes whatever was published last, which is how the malicious release reached people.
@@ -60,6 +97,8 @@ uv tool install "zotero-mcp-server[semantic]==0.18.0"   # large download
 ```
 
 ### Allow writing (Zotero 10 or newer)
+
+`zotero-helper add --fill` uses this permission too.
 
 ```sh
 zotero-mcp authorize-local

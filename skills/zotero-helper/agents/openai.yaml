@@ -1,0 +1,4 @@
+interface:
+  display_name: "Zotero 文献清单"
+  short_description: "按清单交付改好名的 PDF 和引文，并补全 Zotero"
+  default_prompt: "用 $zotero-helper 按这份清单打包 PDF 和引文，缺的列出来等我补。"

@@ -31,3 +31,15 @@ def test_find_and_plan_agree_on_what_the_same_paper_is():
 
 def test_items_without_identifiers_are_never_merged():
     assert [s["status"] for s in plan_import([item(title="Same"), item(title="Same")], [held("KEY1", title="Same")])] == ["would_add"] * 2
+
+
+def test_identifiers_of_different_items_are_a_conflict():
+    library = [held("KEY1", doi="10.1000/a"), held("KEY2", extra="PMID: 123"), held("KEY3", doi="10.1000/b"), held("KEY4", doi="10.1000/b")]
+    mixed, twice = plan_import([item("10.1000/a", extra="PMID: 123"), item("10.1000/b")], library)
+    assert mixed == {"status": "conflict", "key": None, "keys": ["KEY1", "KEY2"]}
+    assert twice == {"status": "exists", "key": "KEY3", "keys": ["KEY3", "KEY4"]}
+
+
+def test_a_bare_arxiv_number_is_seen_next_to_another_url():
+    library = [held("KEY1", archiveID="2202.08320", url="https://example.org/item")]
+    assert find(library, "arXiv:2202.08320")[0]["key"] == "KEY1"

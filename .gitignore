@@ -5,8 +5,11 @@ trash/*
 !trash/.gitkeep
 works/*
 !works/.gitkeep
+exports/*
+!exports/.gitkeep
 
 
+.DS_Store
 .venv/
 __pycache__/
 *.egg-info/

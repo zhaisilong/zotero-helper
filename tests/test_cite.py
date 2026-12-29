@@ -29,3 +29,8 @@ def test_keys_are_unique_and_a_key_from_zotero_wins():
     chinese = {"itemType": "journalArticle", "title": "细胞图像", "date": "2021", "DOI": "10.16476/j.pibb.2021.0001"}
     keys = cite_keys([ITEM, ITEM, {**ITEM, "extra": "Citation Key: mine2020"}, chinese])
     assert keys == ["zidek2020t", "zidek2020ta", "mine2020", "ref2021jpibb20210001"]
+
+
+def test_arxiv_papers_keep_their_id_whatever_their_type():
+    text = bibtex([{"itemType": "document", "title": "DrugSAGE", "date": "2026", "url": "https://arxiv.org/abs/2605.15461"}])
+    assert "eprint = {2605.15461}" in text and "archiveprefix = {arXiv}" in text and "howpublished = {arXiv}" in text

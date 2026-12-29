@@ -1,11 +1,13 @@
 import json
+import zipfile
+from pathlib import Path
 
 import pytest
 
 from zotero_helper import HelperError
 from zotero_helper.metadata import Resolver
 from zotero_helper.web import NotFound, Web
-from zotero_helper.zotero import Zotero
+from zotero_helper.zotero import Zotero, zotero_cli
 
 NEW = {
     "itemType": "journalArticle", "title": "De novo design of protein structure", "DOI": "10.1038/s41586-023-06415-8",
@@ -25,7 +27,7 @@ def records(tmp_path):
 def test_doctor(zotero, run):
     code, answer = run("doctor")
     assert code == 0 and answer["zotero_version"] == "9.0.6" and answer["items"] == 1
-    assert answer["collections"] == ["Projects", "Projects/Reading", "Reading"]  # no group library
+    assert answer["collections"] == ["Projects", "Projects/Reading", "Reading", "Inbox"]  # no group library
 
 
 def test_problems_are_reported_as_json(zotero, run, monkeypatch):
@@ -105,7 +107,7 @@ def test_export(zotero, run, tmp_path):
     assert "@article{jumper2021highly," in (tmp_path / "out" / "references.bib").read_text()
     assert "ID  - jumper2021highly" in (tmp_path / "out" / "references.ris").read_text()
     code, answer = run("export", "ALPHAFLD", "-o", tmp_path / "out")
-    assert code == 1 and "not empty" in answer["error"]
+    assert code == 1 and "already exists" in answer["error"]
 
 
 def test_export_of_an_unknown_key_leaves_nothing_behind(zotero, run, tmp_path):
@@ -217,3 +219,167 @@ def test_a_failed_item_is_not_reported_as_present_and_hides_nothing(zotero, run,
     assert (first["status"], first["error"]) == ("failed", "Zotero said no")
     assert (second["status"], second["key"], second["same_as"]) == ("repeated", None, 0)
     assert third["status"] == "added" and third["key"] in zotero.items
+
+
+def test_saved_but_not_filed_is_said_and_the_rerun_shows_where_it_is(zotero, run, records):
+    zotero.cannot_file = True
+    _, answer = run("add", records, "-c", "Projects/Reading")
+    assert answer["results"][0]["status"] == "unfinished" and "saved in Zotero" in answer["results"][0]["error"]
+    zotero.cannot_file = False
+    zotero.items["ALPHAFLD"]["data"]["collections"] = ["C2", "C1"]
+    _, answer = run("add", records, "-c", "Projects/Reading")
+    first, second = answer["results"]
+    assert (first["status"], first["collections"]) == ("exists", [])
+    assert second["collections"] == ["Projects/Reading", "Projects"]
+    assert len(zotero.items) == 2
+
+
+def test_export_of_a_mixed_list_in_its_order_with_its_names(zotero, run, records, tmp_path):
+    for name in ("own.pdf", "zotero.pdf"):
+        (tmp_path / name).write_bytes(b"%PDF-1.7 " + name.encode())
+    (tmp_path / "page.pdf").write_text("<html>403</html>")
+    zotero.attach("ALPHAFLD", "ATTACH01", tmp_path / "zotero.pdf")
+    listed = tmp_path / "list.json"
+    listed.write_text(json.dumps([
+        {"id": "https://doi.org/10.1038/S41586-023-06415-8", "pdf": str(tmp_path / "own.pdf"), "name": "rf diffusion"},
+        {"key": "ALPHAFLD", "name": "alphafold2"},
+        {"id": NEW["DOI"], "pdf": str(tmp_path / "page.pdf")},
+        {"id": NEW["DOI"], "pdf": str(tmp_path / "gone.pdf")},
+    ]))  # fmt: skip
+    code, answer = run("export", "-f", listed, "-r", records, "-o", tmp_path / "refs", "--zip")
+    assert code == 0
+    assert [r["pdfs"] for r in answer["results"]] == [["pdfs/rf_diffusion.pdf"], ["pdfs/alphafold2.pdf"], [], []]
+    assert [r["pdf_errors"][0]["reason"] for r in answer["results"][2:]] == ["not_a_pdf", "not_found"]
+    bib = (tmp_path / "refs" / "references.bib").read_text()
+    assert bib.index("{rf_diffusion,") < bib.index("{alphafold2,")
+    with zipfile.ZipFile(tmp_path / "refs.zip") as archive:
+        assert archive.read("refs/pdfs/rf_diffusion.pdf") == b"%PDF-1.7 own.pdf"
+        assert "refs/references.ris" in archive.namelist()
+
+
+def test_export_list_problems_are_found_before_anything_is_written(zotero, run, records, tmp_path):
+    listed = tmp_path / "list.json"
+    for entries, message in (
+        ([{"id": "10.1/none"}], "No record"),
+        ([{"name": "x"}], "needs key or id"),
+        ({}, "not a JSON list"),
+        ([], "Give Zotero"),
+    ):
+        listed.write_text(json.dumps(entries))
+        code, answer = run("export", "-f", listed, "-r", records, "-o", tmp_path / "refs")
+        assert code == 1 and message in answer["error"] and not (tmp_path / "refs").exists()
+
+
+@pytest.fixture
+def cli(zotero, monkeypatch, tmp_path):
+    """zotero-cli changing the fake library; returns its calls. Set calls.broken to make it do nothing."""
+
+    class Calls(list):
+        broken = False
+
+    calls = Calls()
+
+    def run_cli(command, key, *arguments):
+        calls.append((command, key, *arguments))
+        if calls.broken:
+            return
+        if command == "collections":
+            zotero.targets.insert(4, {"id": "C7", "name": arguments[0], "level": 1})
+        if command == "attach":
+            zotero.attach(key, f"NEW{key}", Path(arguments[1]).rename(tmp_path / f"stored-{key}.pdf"))
+        for name, value in zip(arguments, arguments[1:], strict=False):
+            if name == "--field":
+                zotero.items[key]["data"].__setitem__(*value.split("=", 1))
+
+    monkeypatch.setattr("zotero_helper.zotero.zotero_cli", run_cli)
+    return calls
+
+
+def test_fill_completes_what_is_empty_and_overwrites_nothing(zotero, cli, run, tmp_path):
+    record = {"itemType": "journalArticle", "title": "Looked-up title", "DOI": "10.1000/a", "volume": "7", "pages": "1-9", "series": "S"}
+    zotero.put("PARTIAL1", title="My own title", DOI="10.1000/A", pages="1-10")
+    (tmp_path / "new.json").write_text(json.dumps({"results": [{"record": {"item": record}}, {"record": {"item": NEW}}]}))
+    (tmp_path / "a.pdf").write_bytes(b"%PDF-1.7 a")
+    (tmp_path / "new.pdf").write_bytes(b"%PDF-1.7 new")
+    listed = [{"id": "10.1000/a", "pdf": str(tmp_path / "a.pdf"), "name": "a"}, {"id": NEW["DOI"], "pdf": str(tmp_path / "new.pdf")}]
+    (tmp_path / "list.json").write_text(json.dumps(listed))
+    command = ("add", tmp_path / "new.json", "-f", tmp_path / "list.json", "--fill")
+
+    _, answer = run(*command, "--dry-run")
+    first, second = answer["results"]
+    assert first["fields"] == {"volume": "7"} and first["pdf_from"].endswith("a.pdf") and first["pdf"] is False
+    assert second["status"] == "would_add" and cli == [] and len(zotero.items) == 2
+
+    _, answer = run(*command)
+    first, second = answer["results"]
+    data = zotero.items["PARTIAL1"]["data"]
+    assert (data["title"], data["pages"], data["volume"]) == ("My own title", "1-10", "7")
+    assert first["pdf"] is True and cli[1][:2] == ("attach", "PARTIAL1") and cli[1][-1] == "refmy.pdf"
+    assert second["status"] == "added" and zotero.attached[second["key"]] == b"%PDF-1.7 new"
+
+    cli.clear()
+    zotero.attach(second["key"], "ATTACHED", tmp_path / "new.pdf")
+    _, answer = run(*command)
+    assert [r["status"] for r in answer["results"]] == ["exists", "exists"] and cli == []
+
+
+def test_fill_gives_a_record_to_an_item_without_identifiers(zotero, cli, run, records, tmp_path):
+    zotero.put("NOIDENT1", title="Same paper, no DOI")
+    (tmp_path / "list.json").write_text(json.dumps([{"key": "NOIDENT1", "id": NEW["DOI"]}]))
+    _, answer = run("add", records, "-f", tmp_path / "list.json", "--fill")
+    assert zotero.items["NOIDENT1"]["data"]["DOI"] == NEW["DOI"] and answer["results"][0]["key"] == "NOIDENT1"
+    (tmp_path / "list.json").write_text(json.dumps([{"key": "UNKNOWN1"}]))
+    code, answer = run("add", "-f", tmp_path / "list.json", "--fill")
+    assert code == 1 and "UNKNOWN1 is not in My Library" in answer["error"]
+
+
+def test_fill_reports_a_change_that_did_not_happen(zotero, cli, run, tmp_path, arxiv):
+    cli.broken = True
+    zotero.put("PARTIAL1", title="T", itemType="document", url="https://arxiv.org/abs/1706.03762")
+    record = {
+        "itemType": "preprint",
+        "title": "T",
+        "date": "2017-06-12",
+        "DOI": "10.48550/arXiv.1706.03762",
+        "archiveID": "arXiv:1706.03762",
+    }
+    (tmp_path / "new.json").write_text(json.dumps({"results": [{"record": {"item": record}}]}))
+    _, answer = run("add", tmp_path / "new.json", "--fill", "--arxiv-pdf")
+    row = answer["results"][0]
+    assert row["fields"] == {"date": "2017-06-12"}  # a document has no DOI field
+    assert "still empty" in row["fill_error"] and "no PDF" in row["pdf_error"] and row["pdf"] is False
+
+
+def test_zotero_cli_errors_reach_the_caller(monkeypatch, tmp_path):
+    tool = tmp_path / "zotero-cli"
+    tool.write_text(
+        """#!/bin/sh\n[ "$ZOTERO_LOCAL" = true ] || exit 9\necho '{"ok": false, "error": {"message": "run authorize-local"}}'\nexit 1\n"""
+    )
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/bin:/usr/bin")
+    with pytest.raises(HelperError, match="run authorize-local"):
+        zotero_cli("edit", "KEY")
+    monkeypatch.setenv("PATH", "/nowhere")
+    with pytest.raises(HelperError, match="needs zotero-cli"):
+        zotero_cli("edit", "KEY")
+
+
+def test_without_a_collection_new_papers_go_to_the_inbox(zotero, cli, run, records):
+    del zotero.targets[4]
+    _, answer = run("add", records, "--dry-run")
+    assert (answer["collection"], answer["creates_collection"]) == ("Inbox", True) and cli == []
+    _, answer = run("add", records)
+    assert cli == [("collections", "create", "Inbox")]
+    assert zotero.items[answer["results"][0]["key"]]["data"]["collections"] == ["C7"]
+    _, answer = run("add", records)
+    assert "creates_collection" not in answer and len(cli) == 1
+
+
+def test_an_inbox_that_exists_is_used_and_one_that_cannot_be_made_stops_the_import(zotero, cli, run, records):
+    del zotero.targets[4]
+    cli.broken = True
+    code, answer = run("add", records)
+    assert code == 1 and "Create a collection named Inbox" in answer["error"] and len(zotero.items) == 1
+    zotero.targets.insert(1, {"id": "C8", "name": "INBOX", "level": 1})
+    _, answer = run("add", records)
+    assert answer["collection"] == "INBOX" and zotero.items[answer["results"][0]["key"]]["data"]["collections"] == ["C8"]

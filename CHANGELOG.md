@@ -2,6 +2,17 @@
 
 Format: `## vX.Y.Z - YYYY-MM-DD`, newest first. Start each entry with Added, Changed, Fixed, or Removed, and describe behavior and impact rather than implementation details.
 
+## v0.2.0 - 2026-12-29
+
+- Added: `add --fill` completes items that are already in Zotero: empty fields, and a PDF where there is none. Existing values and PDFs stay.
+- Added: a list file for `add` and `export`, with local PDFs, the order, and the names. `export` can package papers that are not in Zotero, and `--zip` writes an archive.
+- Changed: without `-c`, `add` puts new papers into the collection `Inbox` and creates it if needed. They went to the top of the library before.
+- Added: a one-page skill for Codex and Claude Code. Each run works in its own `works/<timestamp>/` and delivers to `exports/`. The guide now only explains commands and fields.
+- Changed: `find` shows title matches from a similarity of 0.7 instead of 0.5. In a real library of 2,365 items everything below was unrelated.
+- Changed: `add` says in which `collections` an existing item is, reports `unfinished` when an item was saved but not filed, and reports `conflict` when identifiers of one paper belong to different items.
+- Fixed: a bare arXiv number in the archive ID was missed when the item also had another URL.
+- Fixed: arXiv papers saved as a document lost their arXiv id in BibTeX.
+
 ## v0.1.1 - 2026-12-29
 
 - Added: `pdf` downloads papers from arXiv, and `add --arxiv-pdf` attaches them to the items it adds.

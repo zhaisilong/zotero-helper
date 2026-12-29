@@ -7,7 +7,7 @@ import html
 import re
 from typing import TypedDict
 
-from .ids import clean_doi
+from .ids import clean_doi, find_ids
 
 
 class _Record(TypedDict):
@@ -59,6 +59,11 @@ def item_doi(item: dict) -> str:
     value = item.get("DOI") or extra_field(item, "DOI")
     value = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", value.strip(), flags=re.I)
     return value if clean_doi(value) else ""
+
+
+def item_arxiv(item: dict) -> str:
+    """The arXiv id from the archive ID or the URL, each read by itself: a bare number only counts alone."""
+    return next(filter(None, (find_ids(item.get(field)).get("arxiv") for field in ("archiveID", "url"))), "")
 
 
 def set_doi(item: dict, doi: str) -> None:

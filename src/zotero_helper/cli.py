@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -18,7 +20,7 @@ from .metadata import Resolver
 from .pdf import arxiv_pdf, arxiv_url, save_arxiv_pdf
 from .record import missing_fields, summary
 from .web import Unavailable, Web
-from .zotero import Zotero, find, identifiers, plan_import
+from .zotero import INBOX, Unfinished, Zotero, find, id_pairs, identifiers, plan_import
 
 
 def _queries(args) -> list[str]:
@@ -86,44 +88,118 @@ def lookup(args) -> dict:
     return answer
 
 
-def add(args) -> dict:
+def _records(path: str) -> list[dict]:
+    """The items of a file written by `lookup -o`."""
     try:
-        results = json.loads(Path(args.records).read_text(encoding="utf-8"))["results"]
-        items = [r["record"]["item"] for r in results if "record" in r]
+        return [r["record"]["item"] for r in json.loads(Path(path).read_text(encoding="utf-8"))["results"] if "record" in r]
     except (OSError, ValueError, KeyError, TypeError) as error:
-        raise HelperError(f"{args.records} is not a file written by `lookup -o`: {error}") from error
+        raise HelperError(f"{path} is not a file written by `lookup -o`: {error}") from error
+
+
+def add(args) -> dict:
     zotero, web = Zotero(), Web()
-    target = zotero.target_id(args.collection)
-    plan = plan_import(items, zotero.items())
+    records = [item for path in args.records for item in _records(path)]
+    entries = _list(args.file) if args.file else [{"item": item} for item in records]
+    if not entries:
+        raise HelperError("Give a lookup file, a list with -f, or both.")
+    library = {i["key"]: i["data"] for i in zotero.items()}
+    for entry in entries:
+        if "item" not in entry:
+            entry["item"] = _record_for(entry, records, library)
+        if entry.get("key") and entry["key"] not in library:
+            raise HelperError(f"{entry['key']} is not in My Library")
+    target = zotero.target_id(args.collection) if args.collection else None  # a typo must stop it before anything is written
+    plan = plan_import([e["item"] or library[e["key"]] for e in entries], [{"key": k, "data": d} for k, d in library.items()])
+    paths = zotero.collections() if library else {}
+    answer: dict = {"collection": args.collection}
+    if not args.collection:
+        inbox = zotero.inbox()
+        answer = {"collection": inbox["path"] if inbox else INBOX}
+        target = inbox["id"] if inbox else None
+        if not inbox and any(step["status"] == "would_add" for step in plan):
+            answer["creates_collection"] = True
+            if not args.dry_run:
+                target = zotero.create_inbox()
     outcome: list[dict] = []
-    for item, step in zip(items, plan, strict=True):
-        row = dict(step)
+    for entry, planned in zip(entries, plan, strict=True):
+        step = {"status": "exists", "key": entry["key"]} if entry.get("key") else planned
+        row, item = dict(step), entry["item"]
         if step["status"] == "repeated":
             row["key"] = outcome[step["same_as"]]["key"]  # empty when the first one failed
+        elif step["status"] == "exists":
+            # It may not be where the caller wants it; moving it is their decision
+            row["collections"] = [paths[c] for c in library[step["key"]].get("collections", []) if c in paths]
+            if args.fill:
+                row.update(_fill(zotero, web, entry, step["key"], args))
         elif step["status"] == "would_add" and not args.dry_run:
-            row.update(_import(zotero, web, item, target, args))
-            print(f"{len(outcome)}: {row['status']} {row['key'] or ''} {item.get('title', '')[:70]}", file=sys.stderr, flush=True)
-        outcome.append({**row, **summary(item)})
-    return {"collection": args.collection or "", "results": outcome}
+            row.update(_import(zotero, web, entry, target, args))
+        if not args.dry_run:
+            print(f"{len(outcome)}: {row['status']} {row['key'] or ''}", file=sys.stderr, flush=True)
+        outcome.append({**row, **summary(item or library[step["key"]])})
+    return {**answer, "results": outcome}
 
 
-def _import(zotero: Zotero, web: Web, item: dict, target: str, args) -> dict:
+def _import(zotero: Zotero, web: Web, entry: dict, target: str, args) -> dict:
     """Add one planned item. Problems are returned, so that the items before and after it are still reported."""
     row: dict = {"status": "added", "key": None, "pdf": False}
     content = None
-    if args.arxiv_pdf and (arxiv := identifiers(item).get("arxiv")):
-        try:
-            content = arxiv_pdf(web, arxiv), arxiv_url(arxiv)
-        except HelperError as error:
-            row["pdf_error"] = str(error)
     try:
-        row["key"], problem = zotero.add(item, target, args.tag, content)
+        if path := _pdf_path(entry):
+            content = path.read_bytes(), entry["item"].get("url") or path.name
+        elif args.arxiv_pdf and (arxiv := identifiers(entry["item"]).get("arxiv")):
+            content = arxiv_pdf(web, arxiv), arxiv_url(arxiv)
+    except (HelperError, OSError) as error:
+        row["pdf_error"] = str(error)
+    try:
+        row["key"], problem = zotero.add(entry["item"], target, args.tag, content)
     except HelperError as error:
-        return {**row, "status": "failed", "error": str(error)}
+        return {**row, "status": "unfinished" if isinstance(error, Unfinished) else "failed", "error": str(error)}
     if problem:
         row["pdf_error"] = problem
     row["pdf"] = bool(content and not problem)
     return row
+
+
+def _fill(zotero: Zotero, web: Web, entry: dict, key: str, args) -> dict:
+    """Complete an existing item: only fields that are empty, and a PDF only when it has none."""
+    row: dict = {}
+    data = zotero.item(key)["data"]
+    record = entry["item"] or {}
+    if gaps := zotero.gaps(data, record):
+        row["fields"] = gaps
+        if not args.dry_run:
+            try:
+                zotero.fill(key, gaps)
+            except HelperError as error:
+                row["fill_error"] = str(error)
+    if zotero.pdfs(key) != ([], []):
+        return row
+    arxiv = identifiers({**record, **data}).get("arxiv") if args.arxiv_pdf else None
+    if not entry.get("pdf") and not arxiv:
+        return row
+    row["pdf"] = False
+    try:
+        path = _pdf_path(entry)
+        if args.dry_run:
+            return {**row, "pdf_from": str(path or arxiv_url(arxiv))}
+        with tempfile.TemporaryDirectory() as scratch:
+            path = path or save_arxiv_pdf(web, arxiv, Path(scratch))[0]
+            name = cite_keys([{**record, **data}])[0]
+            zotero.attach(key, path, _file_names(name, 1, set())[0])
+        row["pdf"] = True
+    except (HelperError, OSError) as error:
+        row["pdf_error"] = str(error)
+    return row
+
+
+def _pdf_path(entry: dict) -> Path | None:
+    """The PDF named in the list, checked."""
+    if not entry.get("pdf"):
+        return None
+    paths, errors = _given_pdf(entry["pdf"])
+    if errors:
+        raise HelperError(f"{errors[0]['reason']}: {errors[0]['error']}")
+    return paths[0]
 
 
 def pdf(args) -> dict:
@@ -158,26 +234,58 @@ def _file_names(cite_key: str, count: int, taken: set[str]) -> list[str]:
     return names
 
 
+def _list(path: str) -> list[dict]:
+    """Papers in order. Each has a Zotero "key", or an "id" that finds its record in a lookup file, or
+    both, which says that this record belongs to that item. "pdf" and "name" are optional."""
+    try:
+        entries = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        assert isinstance(entries, list) and all(isinstance(e, dict) for e in entries)
+    except (OSError, ValueError, AssertionError) as error:
+        raise HelperError(f"{path} is not a JSON list of objects: {error}") from error
+    for number, entry in enumerate(entries, 1):
+        if not (entry.get("key") or entry.get("id")) or set(entry) - {"key", "id", "pdf", "name"}:
+            raise HelperError(f"Entry {number} needs key or id, and may have pdf and name: {entry}")
+    return entries
+
+
+def _record_for(entry: dict, records: list[dict], library: dict[str, dict]) -> dict | None:
+    """The looked-up record of a list entry; None when an item is given by key and has no record."""
+    ids = id_pairs(find_ids(entry["id"]) if entry.get("id") else identifiers(library.get(entry["key"], {})))
+    item = next((i for i in records if ids & id_pairs(identifiers(i))), None)
+    if not item and entry.get("id"):
+        raise HelperError(f"No record for {entry['id']}. Pass the lookup file that has it.")
+    return item
+
+
 def export(args) -> dict:
     out = Path(args.output)
-    if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        raise HelperError(f"{out} already exists and is not empty. Choose another directory.")
+    archive = out.with_name(out.name + ".zip")
+    if out.exists() and (not out.is_dir() or any(out.iterdir())) or args.zip and archive.exists():
+        raise HelperError(f"{out} or its .zip already exists. Choose another name.")
+    wanted = [{"key": key} for key in dict.fromkeys(args.keys)] + (_list(args.file) if args.file else [])
+    if not wanted:
+        raise HelperError("Give Zotero item keys, or a list with -f.")
+    records = [item for path in args.records for item in _records(path)]
     zotero = Zotero()
-    zotero_keys = list(dict.fromkeys(args.keys))
     # Read everything first, so that a failure leaves no half-written folder
-    items = [zotero.item(key)["data"] for key in zotero_keys]
-    files = [zotero.pdfs(key) for key in zotero_keys]
+    items, files = [], []
+    for entry in wanted:
+        item = zotero.item(entry["key"])["data"] if entry.get("key") else _record_for(entry, records, {})
+        if entry.get("name"):  # one name for the file and for \\cite{}
+            item = {**item, "citationKey": re.sub(r"[\s{}(),\"#%'=~\\]+", "_", entry["name"]).strip("_")}
+        items.append(item)
+        files.append(_given_pdf(entry["pdf"]) if entry.get("pdf") else zotero.pdfs(entry["key"]) if entry.get("key") else ([], []))
     cite = cite_keys(items)
     (out / "pdfs").mkdir(parents=True)
     results, taken = [], set()
-    for zotero_key, item, cite_key, (sources, errors) in zip(zotero_keys, items, cite, files, strict=True):
+    for entry, item, cite_key, (sources, errors) in zip(wanted, items, cite, files, strict=True):
         names = [f"pdfs/{name}" for name in _file_names(cite_key, len(sources), taken)]
         for source, name in zip(sources, names, strict=True):
             shutil.copyfile(source, out / name)
         required, recommended = missing_fields(item)
         results.append(
             {
-                "key": zotero_key,
+                "key": entry.get("key"),
                 "cite_key": cite_key,
                 "pdfs": names,
                 "pdf_errors": errors,
@@ -187,9 +295,22 @@ def export(args) -> dict:
         )
     (out / "references.bib").write_text(bibtex(items, cite), encoding="utf-8")
     (out / "references.ris").write_text(ris(items, cite), encoding="utf-8")
-    answer = {"directory": str(out), "results": results}
-    (out / "manifest.json").write_text(json.dumps(answer, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    return answer
+    (out / "manifest.json").write_text(json.dumps({"results": results}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    if args.zip:
+        shutil.make_archive(str(out), "zip", root_dir=out.resolve().parent, base_dir=out.name)
+    return {"directory": str(out), **({"zip": str(archive)} if args.zip else {}), "results": results}
+
+
+def _given_pdf(name: str) -> tuple[list[Path], list[dict]]:
+    path = Path(name).expanduser()
+    try:
+        with path.open("rb") as handle:
+            if b"%PDF-" in handle.read(1024):
+                return [path], []
+        reason, problem = "not_a_pdf", str(path)
+    except OSError as error:
+        reason, problem = "not_found" if isinstance(error, FileNotFoundError) else "unreadable", str(error)
+    return [], [{"attachment": None, "reason": reason, "error": problem}]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -212,18 +333,27 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("lookup", lookup, "get metadata from the DOI registry (ids) or candidates (titles); Zotero not needed")
     queries(p)
     p.add_argument("-o", "--output", metavar="STEM", help="write STEM.json, STEM.bib, and STEM.ris, and print a summary")
-    p = command("add", add, "add the records of a lookup file to Zotero; identifiers already there are not added again")
-    p.add_argument("records", metavar="STEM.json")
-    p.add_argument("-c", "--collection", help="name or path (Parent/Child) of an existing collection")
-    p.add_argument("-t", "--tag", action="append", default=[], help="repeatable; a comma separates tags")
-    p.add_argument("--arxiv-pdf", action="store_true", help="attach the PDF of records that have an arXiv id")
+    p = command("add", add, "add looked-up papers to Zotero, and with --fill complete those already there")
+    p.add_argument("records", nargs="*", metavar="STEM.json", help="files written by lookup -o")
+    p.add_argument("-f", "--file", metavar="LIST.json", help="only these papers, with their PDFs; see docs/guide.md")
+    p.add_argument(
+        "-c", "--collection", help="for new items: name or path (Parent/Child) of an existing collection; default: Inbox, created if needed"
+    )
+    p.add_argument("-t", "--tag", action="append", default=[], help="for new items; repeatable; a comma separates tags")
+    p.add_argument("--fill", action="store_true", help="existing items: fill empty fields and attach a PDF if there is none")
+    p.add_argument("--arxiv-pdf", action="store_true", help="get missing PDFs from arXiv")
     p.add_argument("--dry-run", action="store_true")
     p = command("pdf", pdf, "download PDFs from arXiv")
     p.add_argument("queries", nargs="*", metavar="ID", help="arXiv id or URL")
     p.add_argument("-f", "--file", help="more ids, one per line; - for standard input")
     p.add_argument("-o", "--output", metavar="DIR", required=True, help="files already there are kept")
-    p = command("export", export, "write references.bib, references.ris, pdfs/, and manifest.json for Zotero items")
-    p.add_argument("keys", nargs="+", metavar="KEY", help="Zotero item keys")
+    p = command("export", export, "write one folder with renamed PDFs, references.bib, references.ris, and manifest.json")
+    p.add_argument("keys", nargs="*", metavar="KEY", help="Zotero item keys")
+    p.add_argument("-f", "--file", metavar="LIST.json", help="papers in order, also ones that are not in Zotero; see docs/guide.md")
+    p.add_argument(
+        "-r", "--records", action="append", default=[], metavar="STEM.json", help="lookup file for papers given by id; repeatable"
+    )
+    p.add_argument("--zip", action="store_true", help="also write DIR.zip")
     p.add_argument("-o", "--output", metavar="DIR", required=True, help="new or empty directory")
     return parser
 

@@ -22,6 +22,11 @@ DOI ──> doi.org ──> registration agency ──┐
          OpenAlex (titles, empty fields) ─┴─> record ──> new.json / .bib / .ris ──> Zotero ──> export folder
 ```
 
+## Changing the library
+
+- **New items** are saved through the endpoints of Zotero's browser connector, with their PDF. This needs no key and works since Zotero 7.
+- **Existing items** are changed, and the collection `Inbox` is created, by `zotero-cli`, which comes with zotero-mcp and holds the user's permission to write. zotero-helper decides what is empty, passes only that, and reads the item again afterwards. It does not trust the program's word.
+
 ## How metadata is found
 
 Metadata comes from registries and open APIs. A web page is read in one case only, described below. What can be known for certain is fetched, what needs judgement goes to the agent as candidates, and what cannot be found is reported.
@@ -60,6 +65,8 @@ Requests go out one at a time. Pauses per host: doi.org 0.5 s, Crossref 1 s, arX
 - **Chapters and proceedings are read again from Crossref's own API.** CSL JSON keeps only the first container title, which for a book series is the series and not the book.
 - **One auxiliary source.** OpenAlex ranked the right paper first for 10 of 10 test titles in December 2026; Crossref's title search missed or misplaced several and limits requests harder.
 - **Writing through the connector endpoints.** The local API accepts writes only from Zotero 10. The connector's endpoints need no key and work since Zotero 7, but cannot create collections or change existing items.
+- **`zotero-cli` for existing items.** Writing them ourselves would mean a second permission dialog, key storage, and a four-step upload that zotero-mcp already has.
+- **One list file.** `add` and `export` read the same list, so what was completed in Zotero and what is packaged cannot drift apart.
 - **New items are found by a one-time tag.** Zotero does not return the key of a saved item, and titles are not unique, so `add` tags the item with a random mark, looks it up, and replaces the mark with the real tags.
 - **PDFs only from arXiv.** Every paper there is open, and `export.arxiv.org` is meant for programs. Publishers need access rights and block scripts.
 - **`add` refuses known identifiers.** This is the one check that is not left to the agent, because duplicates in a library are tedious to undo. `plan_import` decides it from plain dicts, and both the preview and the import follow its plan. `find` compares identifiers with the same function.

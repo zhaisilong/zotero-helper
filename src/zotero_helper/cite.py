@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .record import container, extra_field, item_doi, year
+from .record import container, extra_field, item_arxiv, item_doi, year
 
 STOP = {"a", "an", "the", "on", "in", "of", "for", "and", "to", "with", "from", "by", "at", "is", "are"}
 BIB_TYPES = {
@@ -115,12 +115,12 @@ def bibtex_entry(item: dict, key: str) -> str:
         fields.append(("school", _latex(place)))
     elif kind == "techreport":
         fields.append(("institution", _latex(place)))
-    elif item.get("itemType") == "preprint":
-        fields.append(("howpublished", _latex(place)))
-        if match := re.fullmatch(r"arXiv:\s*(\S+)", item.get("archiveID") or "", re.I):
-            fields += [("eprint", match.group(1)), ("archiveprefix", "arXiv")]
     else:
-        fields.append(("howpublished", _latex(item.get("repository") or item.get("company") or item.get("websiteTitle") or "")))
+        arxiv = item_arxiv(item)
+        venue = place or item.get("repository") or item.get("company") or item.get("websiteTitle") or ("arXiv" if arxiv else "")
+        fields.append(("howpublished", _latex(venue)))
+        if arxiv:
+            fields += [("eprint", arxiv), ("archiveprefix", "arXiv")]
     fields += [
         ("year", year(item)),
         ("volume", _latex(item.get("volume") or "")),

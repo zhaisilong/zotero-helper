@@ -2,9 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-给 agent（Codex、Claude Code）用的命令行工具：读一份论文清单，查哪些已经在 Zotero 里，给缺的补上正确的元数据并导入，最后导出一个包含 BibTeX、RIS 和 PDF 的文件夹。
+给 agent（Codex、Claude Code）一份论文清单，拿回一个文件夹或压缩包：改好名的 PDF，加上 BibTeX 和 RIS。过程中可以顺便补全你的 Zotero 文库：加入缺的条目、填上空字段、附上 PDF。
 
-工具只用 JSON 报告事实。读清单、判断两个标题是不是同一篇、选哪个版本，都交给 agent，按[指南里的流程](docs/guide.md)来做。
+工具只用 JSON 报告事实。读清单、判断两个标题是不是同一篇、选哪个版本，都交给 agent，按[一页长的技能](skills/zotero-helper/SKILL.md)来做。
 
 ## 快速开始
 
@@ -15,9 +15,9 @@ uv tool install git+https://github.com/zhaisilong/zotero-helper
 zotero-helper doctor
 ```
 
-`doctor` 会列出 Zotero 版本、条目数和分类。zotero-mcp 的安装、版本说明以及 Codex / Claude 的接入，见[安装文档](docs/installations.md)。然后对 agent 说：
+`doctor` 会列出 Zotero 版本、条目数和分类。[安装技能](docs/installations.md#install-the-skill)后，在任何项目里都能用。zotero-mcp 的配置见[安装文档](docs/installations.md)。然后对 agent 说：
 
-> 读 zotero-helper 的 docs/guide.md，然后处理 papers.md：我没有的加到分类“Reading”，全部导出到 refs/。
+> 用 zotero-helper 技能处理 papers.md：我没有的加到分类“Reading”，再把所有 PDF 和 bib 打包成压缩包给我。
 
 ## 命令
 
@@ -26,11 +26,15 @@ zotero-helper doctor
 | `zotero-helper doctor` | 版本、条目数、分类 | 只读 |
 | `zotero-helper find 查询...` | 在“我的文库”里查 | 只读 |
 | `zotero-helper lookup 查询... -o 前缀` | 查元数据，写出 `前缀.json`、`.bib`、`.ris` | 不需要 |
-| `zotero-helper add 前缀.json -c 分类` | 导入这些条目；加 `--arxiv-pdf` 会附上 arXiv 的 PDF | 写入 |
+| `zotero-helper add 前缀.json [-c 分类]` | 导入这些条目；加 `--fill` 会补全已有条目 | 写入 |
 | `zotero-helper pdf 编号... -o 目录` | 从 arXiv 下载 PDF | 不需要 |
-| `zotero-helper export KEY... -o 目录` | 写出 `references.bib`、`references.ris`、`pdfs/`、`manifest.json` | 只读 |
+| `zotero-helper export -f 清单.json -o 目录 --zip` | 改好名的 PDF、`references.bib`、`references.ris`、`manifest.json` 和压缩包 | 只读 |
 
 查询可以是 DOI、arXiv 编号、`PMID:123`、含有它们的网址，或者标题。`-f 文件` 每行读一个查询。
+
+## 补全文库
+
+`add --fill` 只填空字段，只给没有 PDF 的条目附加 PDF，不改已有内容，写完会重新读取确认。它通过 zotero-mcp 自带的 `zotero-cli` 写入，需要 Zotero 10 以上。各字段含义见[指南](docs/guide.md)。
 
 ## 元数据从哪来
 
@@ -42,10 +46,10 @@ zotero-helper doctor
 
 ## 已知限制
 
-- 目前只在模拟的 Zotero 上测试过，还没在真实文库上跑过。第一次用 `add` 请先导入到测试分类。
+- `doctor`、`find`、`export` 已在 Zotero 11 的真实文库上用过；`add` 和 `--fill` 目前只在模拟的 Zotero 上测试过，第一次请先用测试分类。
 - 只从 arXiv 下载 PDF，附加到 Zotero 需要 7.0.20 以上。其他论文请在 Zotero 里用自己的权限获取，再导出。
 - 只处理“我的文库”，不含群组文库。
-- 分类要先在 Zotero 里建好。
-- 不能修改已有条目，请在 Zotero 里改，或用 [zotero-mcp](https://github.com/54yyyu/zotero-mcp)。
+- 不指定分类时，新条目放进 `Inbox`，没有会自动新建；用 `-c` 指定的分类要先建好。
+- 不会改正已有条目里的错误内容，请在 Zotero 里改，或用 [zotero-mcp](https://github.com/54yyyu/zotero-mcp)。
 - 知网登记的 DOI 往往只有标题和作者。
 - 标题检索要求每个词都出现在标题里，清单里有错字就可能搜不到，减少几个词再试。

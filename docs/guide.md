@@ -1,65 +1,82 @@
 # zotero-helper guide
 
-For the agent (or person) running the commands. The commands return facts; you decide what they mean.
+What each command takes and what its answer means. The workflow is in the [skill](../skills/zotero-helper/SKILL.md), which any agent can read; [Installation](installations.md#install-the-skill) shows how to install it.
 
-## Process a paper list
+Every command prints one JSON object. `{"error": ...}` with exit code 1 means that nothing was done.
 
-Start with a list in any form: Markdown, CSV, pasted text. End with every paper in Zotero and one export folder.
+## find
 
-**1. Read the list yourself.** Write one query per line to a file: the DOI, arXiv id, or `PMID:123` when the list gives one, otherwise the title alone, without authors, journal, or year. Keep track of which line belongs to which entry.
+`zotero-helper find -f queries.txt`
 
-**2. Check the library.**
+| Field | Meaning |
+| --- | --- |
+| `matched_on`: `doi`, `arxiv`, `pmid` | the same record |
+| `matched_on`: `title` | only a candidate, with its `similarity`; corrections and replies repeat the original title |
 
-```sh
-zotero-helper doctor
-zotero-helper find -f queries.txt
+No match for an identifier does not prove that the paper is absent. The library may hold the preprint, or an item without a DOI, so search by title as well.
+
+## lookup
+
+`zotero-helper lookup -f queries.txt -o new` writes `new.json`, `new.bib`, and `new.ris`. Zotero does not need to run.
+
+| Field | Meaning |
+| --- | --- |
+| `candidates` | answers to a title; choose one and look up its DOI. Every word must occur in the title, so try fewer words when nothing fits |
+| `source`, `filled` | who described the paper, and which fields came from elsewhere |
+| `missing_fields` | still empty; complete `new.json` by hand only from a source |
+| `warnings` | for example `retracted`, or a registry that gave no answer |
+| `published_doi` | the published version of a preprint |
+| `retry: true` | the service did not answer; this says nothing about the paper |
+
+## pdf
+
+`zotero-helper pdf 1706.03762 -o pdfs` downloads the latest version from arXiv. Files already there are kept.
+
+## The list file
+
+`add -f` and `export -f` read the same JSON list, in the order you want:
+
+```json
+[{"key": "ABCD1234", "name": "ace2022"},
+ {"id": "10.1038/s41467-023-41948-6", "pdf": "pdfs/deng.pdf", "name": "deng2023"}]
 ```
 
-- A match on `doi`, `arxiv`, or `pmid` is the same record.
-- A match on `title` is only a candidate. Compare authors, year, and container before you call it the same paper. Corrections, replies, and reviews repeat the original title.
-- No match for an identifier does not prove the paper is absent: the library may hold the preprint, or an item without a DOI. After step 3, run `find` again with the title.
+| Field | Meaning |
+| --- | --- |
+| `key` | an item in Zotero |
+| `id` | DOI, arXiv id, or PMID of a record in a lookup file |
+| both | this record belongs to that item, for example one found by title |
+| `pdf` | a local file; for `export` it replaces the PDF in Zotero |
+| `name` | citation key and file name in the export; without it, the key set in Zotero or one like `jumper2021highly` |
 
-**3. Look up what is missing.**
+## add
 
-```sh
-zotero-helper lookup -f missing.txt -o new
+`zotero-helper add new.json --dry-run` shows what adding every record in the file would do; without `--dry-run` it does it. New papers go to the top-level collection `Inbox`, which is created if needed (`creates_collection`), or to the one named with `-c "Projects/Reading"`, which must exist. With `-f list.json` it takes only the listed papers and attaches their PDFs. `--arxiv-pdf` gets missing PDFs from arXiv.
+
+`--fill` also completes items that are already there. It fills fields that are empty and attaches a PDF if the item has none. It never changes a value, replaces a PDF, or moves an item. It needs Zotero 10 or newer and [zotero-mcp](installations.md#3-install-zotero-mcp) with permission to write.
+
+| `status` | Meaning |
+| --- | --- |
+| `would_add`, `added` | new; `pdf` says whether a PDF was attached, `pdf_error` why not |
+| `exists` | already there, in the listed `collections`. With `--fill`: `fields` are the values filled in, `pdf` and `pdf_from` the attached PDF, `fill_error` what went wrong |
+| `repeated` | same paper as entry `same_as`, counted from 0; no `key` if that one failed |
+| `conflict` | its identifiers belong to different items, listed in `keys`; nothing was added |
+| `unfinished` | saved, but maybe without its collection or tags. Look in Zotero; do not add it again |
+| `failed` | not saved; the others were still tried |
+
+Running it again adds nothing twice. Records without any identifier are the exception.
+
+## export
+
+`zotero-helper export -f list.json -r new.json -o refs --zip`, or `zotero-helper export KEY... -o refs` for items in Zotero.
+
+```
+refs/pdfs/deng2023.pdf   references.bib   references.ris   manifest.json
+refs.zip                 the same folder
 ```
 
-- For a title you get `candidates`. Pick by authors and year from the list, then look up the chosen DOI. If nothing fits, try fewer words: every word must occur in the title.
-- For an identifier you get a `record`. Compare its title with the list; lists do contain wrong DOIs.
-- `published_doi` means the preprint has a published version. Ask the user which one they want, unless they already said.
-- `missing_fields`, `filled`, and `warnings` say how far to trust a record. Complete or correct the `item` in `new.json` when you have a source for the value; never invent one.
-- `"retry": true` means the service did not answer, not that the paper does not exist. Run that query again.
+The directory must be new or empty. An empty `pdfs` with empty `pdf_errors` means that there is no PDF. Otherwise `reason` says why it is missing: `not_on_this_computer` (Zotero has to sync it first), `unreadable`, `not_found`, or `not_a_pdf`, which is often a saved error page.
 
-**4. Add, after the user agrees.**
+## Next to zotero-mcp
 
-```sh
-zotero-helper add new.json -c "Projects/Reading" --dry-run
-zotero-helper add new.json -c "Projects/Reading"
-```
-
-`add` adds every record in the file, so look up only what should be added. It skips identifiers already in the library (`exists`) or earlier in the file (`repeated`) and is safe to repeat. Keep the returned `key` values. A `failed` item does not stop the others; look in Zotero before trying it again. A `repeated` item names the first one in `same_as` and has no key if that one failed. Records without any identifier cannot be recognized, so each run adds them again.
-
-Add `--arxiv-pdf` to attach the PDF of records with an arXiv id. A published paper found by its DOI has no arXiv id in its record, even if a preprint exists.
-
-**5. Other PDFs.** For an arXiv paper that was already in Zotero without a PDF, download it with `zotero-helper pdf 1706.03762 -o pdfs` and attach the returned `path` with zotero-mcp's `zotero_attach_file`. For everything else, tell the user which items have no PDF. In Zotero they select them and choose "Find Full Text", or drag files onto the items.
-
-**6. Export.** Pass the keys from steps 2 and 4.
-
-```sh
-zotero-helper export ABCD1234 EFGH5678 -o refs
-```
-
-Report entries whose `pdfs` is empty, entries with `pdf_errors` (Zotero lists the PDF; `not_on_this_computer` means it has to be synced first, `unreadable` that Zotero did not hand it over), entries with `missing_fields`, and list entries you could not settle.
-
-## Get BibTeX or RIS for DOIs only
-
-```sh
-zotero-helper lookup 10.1021/acs.jmedchem.9b01279 10.1093/nar/gkaa1100 -o refs
-```
-
-Zotero does not need to run. `refs.bib` and `refs.ris` hold the records that were found; the printed JSON lists the ones that were not.
-
-## Use it next to zotero-mcp
-
-[zotero-mcp](https://github.com/54yyyu/zotero-mcp) is for talking to the library: reading PDFs, notes, annotations, semantic search, editing an item. Use zotero-helper for lists: many papers in one call, a JSON answer, and adding on versions before Zotero 10, where zotero-mcp cannot write locally.
+Use zotero-helper for lists: many papers in one call. Use [zotero-mcp](https://github.com/54yyyu/zotero-mcp) to talk to the library: read PDFs, notes, and annotations, search by meaning, or change one item.

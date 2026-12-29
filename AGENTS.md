@@ -33,9 +33,9 @@ Create a missing file only when there is something to put in it.
 
 What only this repository needs and its code does not show.
 
-- To process a paper list, follow `docs/guide.md`.
-- Keep judgement out of the commands: return facts and candidates as JSON, never pick a paper or guess a value. The one exception is that `add` refuses identifiers already in the library.
+- To process a paper list, follow `skills/zotero-helper/SKILL.md`. Keep the workflow there and the meaning of commands and fields in `docs/guide.md`.
+- Keep judgement out of the commands: return facts and candidates as JSON, never pick a paper or guess a value. The exceptions protect the library: `add` refuses identifiers already there, and `--fill` never overwrites.
 - Tests never touch the network or a real Zotero. Run `uv run pytest`; format with `uvx ruff format --line-length 140 src tests`.
 - `tests/fake_zotero.py` imitates Zotero's `server_connector.js` and `server_localAPI.js`; check those sources before changing it.
 - Only `main` is maintained: no tags, no release branches, and install commands name no version.
-- Never commit paper lists, PDFs, exports, or library data; put them in `works/`.
+- Never commit paper lists, PDFs, or library data. A run works in `works/<timestamp>/` and puts the finished folder and zip in `exports/`; Git ignores both.
