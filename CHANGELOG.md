@@ -2,6 +2,10 @@
 
 Format: `## vX.Y.Z - YYYY-MM-DD`, newest first. Start each entry with Added, Changed, Fixed, or Removed, and describe behavior and impact rather than implementation details.
 
+## v0.3.1 - 2026-12-29
+
+- Changed: the skill now looks for the published version of a preprint first, and uses arXiv only when the list asks for it or nothing has been published. A published PDF that cannot be had is left to the user instead of being replaced by the preprint.
+
 ## v0.3.0 - 2026-12-29
 
 - Added `export --fill -r new.json` to fill empty citation fields in the export while preserving Zotero, citation keys and PDF names. Each added field has a source in `filled`. The default export keeps the library's values.

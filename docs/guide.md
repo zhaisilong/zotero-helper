@@ -25,7 +25,7 @@ No match for an identifier does not prove that the paper is absent. The library 
 | `source`, `filled` | who described the paper, and which fields came from elsewhere |
 | `missing_fields` | still empty; complete `new.json` by hand only from a source |
 | `warnings` | for example `retracted`, or a registry that gave no answer |
-| `published_doi` | the published version of a preprint |
+| `published_doi` | the published version of a preprint, if the authors registered it; without it, search by title |
 | `retry: true` | the service did not answer; this says nothing about the paper |
 
 ## pdf
