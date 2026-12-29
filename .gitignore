@@ -1,0 +1,15 @@
+# Temporary files, files awaiting deletion, and run outputs stay out of version control; only the folders are kept
+tmp/*
+!tmp/.gitkeep
+trash/*
+!trash/.gitkeep
+works/*
+!works/.gitkeep
+
+
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+dist/
+.ruff_cache/

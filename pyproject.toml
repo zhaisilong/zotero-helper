@@ -1,0 +1,25 @@
+[project]
+name = "zotero-helper"
+version = "0.1.0"
+description = "Take a paper list, check it against Zotero, fetch what is missing, import it, and export citations with PDFs."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["requests>=2.31"]
+
+[project.urls]
+Repository = "https://github.com/zhaisilong/zotero-helper"
+
+[project.scripts]
+zotero-helper = "zotero_helper.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

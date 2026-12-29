@@ -1,0 +1,91 @@
+"""A small stand-in for the Zotero app, following server_connector.js and server_localAPI.js."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+
+class FakeZotero:
+    def __init__(self):
+        self.items: dict[str, dict] = {}
+        self.children: dict[str, list[dict]] = {}
+        self.files: dict[str, str] = {}
+        self.sessions: dict[str, list[str]] = {}
+        self.api_enabled = True
+        self.targets = [
+            {"id": "L1", "name": "My Library", "level": 0},
+            {"id": "C1", "name": "Projects", "level": 1},
+            {"id": "C2", "name": "Reading", "level": 2},
+            {"id": "C3", "name": "Reading", "level": 1},
+            {"id": "L2", "name": "Lab group", "level": 0},
+            {"id": "C9", "name": "Shared", "level": 1},
+        ]
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, status, body=b"", kind="application/json"):
+                body = body if isinstance(body, bytes) else json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("X-Zotero-Version", "9.0.6")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                url = urlsplit(self.path)
+                query = {k: v[0] for k, v in parse_qs(url.query).items()}
+                if url.path == "/connector/ping":
+                    return self.reply(200, b"Zotero is running", "text/html")
+                if not fake.api_enabled:
+                    return self.reply(403, b"Local API is not enabled", "text/plain")
+                parts = url.path.removeprefix("/api/users/0/items/").split("/")
+                if parts == ["top"]:
+                    items = list(fake.items.values())
+                    if query.get("sort") == "dateAdded":
+                        items = items[::-1][: int(query["limit"])]
+                    return self.reply(200, items)
+                if parts[0] in fake.items and parts[1:] == ["children"]:
+                    return self.reply(200, fake.children.get(parts[0], []))
+                if parts[0] in fake.items:
+                    return self.reply(200, fake.items[parts[0]])
+                if parts[1:] == ["file", "view", "url"] and parts[0] in fake.files:
+                    return self.reply(200, fake.files[parts[0]].encode(), "text/plain")
+                return self.reply(404, b"Not found", "text/plain")
+
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/connector/getSelectedCollection":
+                    return self.reply(200, {"targets": fake.targets})
+                if self.path == "/connector/saveItems":
+                    if data["sessionID"] in fake.sessions:
+                        return self.reply(409, {"error": "SESSION_EXISTS"})
+                    keys = []
+                    for item in data["items"]:
+                        key = f"NEW{len(fake.items):05d}"
+                        drop = {"id", "attachments", "notes"}
+                        fake.put(key, **{k: v for k, v in item.items() if k not in drop}, collections=["selected"])
+                        keys.append(key)
+                    fake.sessions[data["sessionID"]] = keys
+                    return self.reply(201)
+                if self.path == "/connector/updateSession":
+                    for key in fake.sessions[data["sessionID"]]:
+                        fake.items[key]["data"].update(collections=[data["target"]], tags=data["tags"])
+                    return self.reply(200, {})
+                return self.reply(404)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def put(self, key, **data):
+        self.items[key] = {"key": key, "data": {"key": key, "itemType": "journalArticle", **data}}
+
+    def attach(self, parent, key, path, **data):
+        child = {"itemType": "attachment", "contentType": "application/pdf", "linkMode": "imported_file", **data}
+        self.children.setdefault(parent, []).append({"key": key, "data": child})
+        self.files[key] = path.as_uri()

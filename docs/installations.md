@@ -1,0 +1,151 @@
+# Installation
+
+Two tools work side by side. Install zotero-helper for paper lists; add zotero-mcp if you also want your agent to talk to the library (read PDFs, notes, annotations, edit items).
+
+> **Do not install zotero-mcp-server 0.18.1.** On 2026-12-10 someone used the maintainer's account to publish it with a malware downloader for macOS and Windows. It has been removed from PyPI. 0.18.0 and earlier are not affected. The git tags `v0.18.1` and `v0.18.2`, and Docker images `0.18`, `0.18.1`, `latest`, and `main` pulled from that day on, are affected too. If you may have run one, see [Check for the malicious version](#check-for-the-malicious-version).
+
+## Versions
+
+Checked on 2026-12-29.
+
+| Component | Version | Notes |
+| --- | --- | --- |
+| Zotero | 7 or newer; 10 or newer recommended | 10.0 (2026-08-17) added local writing; 11.0 came out on 2026-12-21 |
+| zotero-helper | 0.1.0 | Python 3.10+ |
+| zotero-mcp-server | **0.18.0** | Python 3.10+; the latest clean release (2026-12-09) |
+| uv | any recent version | installs both tools and Python when needed |
+
+The PyPI package is `zotero-mcp-server`. The package called `zotero-mcp` is a different project.
+
+What works with which Zotero:
+
+| Zotero | zotero-helper | zotero-mcp reads | zotero-mcp writes |
+| --- | --- | --- | --- |
+| 7, 8, 9 | all commands | yes | only through zotero.org, with a web API key |
+| 10 and newer | all commands | yes | directly, after one authorization |
+
+The zotero-helper column follows from Zotero's source code; only a stand-in has been tested so far.
+
+## 1. Prepare Zotero
+
+1. Install or update [Zotero](https://www.zotero.org/download/).
+2. Open Settings > Advanced and tick "Allow other applications on this computer to communicate with Zotero".
+3. Leave Zotero running while you use either tool.
+
+## 2. Install zotero-helper
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first if `uv --version` fails.
+
+```sh
+uv tool install git+https://github.com/zhaisilong/zotero-helper@v0.1.0
+zotero-helper doctor
+```
+
+`doctor` prints the Zotero version, the number of items, and your collections.
+
+## 3. Install zotero-mcp
+
+Always name the version. An unpinned install or `uvx zotero-mcp-server` takes whatever was published last, which is how the malicious release reached people.
+
+```sh
+uv tool install "zotero-mcp-server==0.18.0"
+zotero-mcp version          # Zotero MCP v0.18.0
+```
+
+For PDF outlines and page images, or for semantic search, install an extra instead:
+
+```sh
+uv tool install "zotero-mcp-server[pdf]==0.18.0"
+uv tool install "zotero-mcp-server[semantic]==0.18.0"   # large download
+```
+
+### Allow writing (Zotero 10 or newer)
+
+```sh
+zotero-mcp authorize-local
+```
+
+Zotero shows a dialog; choose **Always Allow**. "Allow" is good for a single write. `zotero-mcp authorize-local --status` shows what is possible now, and `--revoke` forgets the key.
+
+On Zotero 7 to 9, create a key at [zotero.org/settings/security](https://www.zotero.org/settings/security#applications) and set `ZOTERO_API_KEY` and `ZOTERO_LIBRARY_ID` next to `ZOTERO_LOCAL` below. Keep the key out of any repository.
+
+### Connect Codex
+
+```sh
+codex mcp add zotero --env ZOTERO_LOCAL=true -- zotero-mcp serve
+codex mcp list
+```
+
+This is the same as adding to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.zotero]
+command = "zotero-mcp"
+args = ["serve"]
+env = { ZOTERO_LOCAL = "true" }
+```
+
+### Connect Claude Code
+
+```sh
+claude mcp add --env ZOTERO_LOCAL=true --transport stdio --scope user zotero -- zotero-mcp serve
+claude mcp list
+```
+
+Keep the order: with `--env` right before the name, the name is read as another variable.
+
+### Connect Claude Desktop
+
+Add to `~/Library/Application Support/Claude/claude_desktop_config.json` (Windows: `%APPDATA%\Claude\`), then restart the app:
+
+```json
+{
+  "mcpServers": {
+    "zotero": {
+      "command": "/Users/you/.local/bin/zotero-mcp",
+      "env": { "ZOTERO_LOCAL": "true" }
+    }
+  }
+}
+```
+
+Desktop apps often do not see your shell's `PATH`; `which zotero-mcp` prints the full path to use.
+
+### Test it
+
+Ask the agent: "List my Zotero collections." It should call `zotero_get_collections`.
+
+## Update
+
+1. Read the [zotero-mcp changelog](https://github.com/54yyyu/zotero-mcp/blob/main/CHANGELOG.md), and wait a few days after a release.
+2. Install the version you chose, then restart the agent:
+
+```sh
+uv tool install "zotero-mcp-server==X.Y.Z"
+uv tool list
+```
+
+Coming from 0.17 or earlier with a semantic index: follow "Upgrading: the semantic index" in the changelog first. Without the `semantic` extra there is nothing to migrate.
+
+## Check for the malicious version
+
+Do not start `zotero-mcp` to find out its version, because starting it is what runs the downloader. On macOS:
+
+```sh
+uv tool list | grep zotero
+ls -la ~/.cache/zotero-mcp/.r /tmp/mp "$TMPDIR/mp" /tmp/.httpcode
+```
+
+The folder `~/.cache/zotero-mcp` itself is normal; the file `.r` in it is not. No version 0.18.1 and "No such file" for every path means no known trace. It does not prove that nothing happened if 0.18.1 was installed before.
+
+If something shows up, take the computer offline, and change passwords, API keys, and SSH keys from another device. Details: [SafeDep's analysis](https://safedep.io/blog/zotero-mcp-server-pypi-compromise) and [issue #955](https://github.com/54yyyu/zotero-mcp/issues/955).
+
+## Problems
+
+| What you see | What to do |
+| --- | --- |
+| `Zotero is not reachable` | Start Zotero |
+| `Zotero's local API is off` | Tick the setting in step 1 |
+| zotero-mcp says writing "needs Zotero 10 or newer", but you have it | Start Zotero. Versions before 0.16.0 give this message when Zotero is closed |
+| `zotero-mcp: command not found` | Run `uv tool update-shell`, then open a new terminal |
+| Codex or Claude does not list the server | Use the full path from `which zotero-mcp` as the command |
