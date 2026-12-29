@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Give your agent (Codex, Claude Code) a paper list and get back one folder or zip with renamed PDFs, BibTeX, and RIS. On the way it can complete your Zotero library: add what is missing, fill empty fields, and attach PDFs.
+Give your agent (Codex, Claude Code) a paper list and get back one folder or zip with renamed PDFs and BibTeX. On the way it can complete your Zotero library: add what is missing, fill empty fields, and attach PDFs.
 
 The tools report facts as JSON. Reading the list, deciding whether two titles are the same paper, and choosing a version are left to the agent, which follows [a short skill](skills/zotero-helper/SKILL.md).
 
@@ -25,10 +25,10 @@ zotero-helper doctor
 | --- | --- | --- |
 | `zotero-helper doctor` | Zotero version, item count, collections | reads |
 | `zotero-helper find QUERY...` | matching items in My Library | reads |
-| `zotero-helper lookup QUERY... -o STEM` | metadata into `STEM.json`, `STEM.bib`, `STEM.ris` | not needed |
+| `zotero-helper lookup QUERY... -o STEM` | metadata into `STEM.json` and `STEM.bib` | not needed |
 | `zotero-helper add STEM.json [-c COLLECTION]` | adds those records; `--fill` completes items already there | writes |
 | `zotero-helper pdf ID... -o DIR` | downloads PDFs from arXiv | not needed |
-| `zotero-helper export -f LIST.json -o DIR --zip` | renamed PDFs, `references.bib`, `references.ris`, `manifest.json`, and a zip | reads |
+| `zotero-helper export -f LIST.json -o DIR --zip` | renamed PDFs, `references.bib`, `manifest.json`, and a zip | reads |
 
 A query is a DOI, an arXiv id, `PMID:123`, a URL containing one of them, or a title. `-f FILE` reads one query per line. Every command prints one JSON object; a problem that stops the command is `{"error": ...}` with exit code 1.
 
@@ -36,13 +36,13 @@ A query is a DOI, an arXiv id, `PMID:123`, a URL containing one of them, or a ti
 
 The [guide](docs/guide.md) explains every field of the answers.
 
-### DOI to BibTeX and RIS
+### DOI to BibTeX
 
 ```sh
 zotero-helper lookup 10.1038/s41586-021-03819-2 -o refs
 ```
 
-Metadata comes from doi.org, which asks the agency that registered the DOI. OpenAlex helps out: it searches titles, fills fields the registry left empty, and stands in when the registry gives no answer. Each record names its `source`, the fields that were `filled`, and the `missing_fields`. Both files are written from the same record, so they always agree. [How metadata is found](ARCHITECTURE.md#how-metadata-is-found) has the details.
+Metadata comes from doi.org, which asks the agency that registered the DOI. OpenAlex helps out: it searches titles, fills fields the registry left empty, and stands in when the registry gives no answer. Each record names its `source`, the fields that were `filled`, and the `missing_fields`. [How metadata is found](ARCHITECTURE.md#how-metadata-is-found) has the details.
 
 ### Adding to Zotero
 
@@ -58,7 +58,7 @@ Metadata comes from doi.org, which asks the agency that registered the DOI. Open
 
 ### Export
 
-A list can mix items in Zotero with papers that are not, and with PDFs from your disk. Each PDF gets the name you give in the list, which is also its citation key; without one, a citation key set in Zotero is kept. PDFs that Zotero lists but that could not be read are in `pdf_errors`, so an item without a PDF and an unreadable file are not confused.
+A list can mix items in Zotero with papers that are not, and with PDFs from your disk. Each PDF is named after the citation key in Zotero, the same one as in the BibTeX file. Papers without such a key get the name you give in the list. PDFs that Zotero lists but that could not be read are in `pdf_errors`, so an item without a PDF and an unreadable file are not confused.
 
 ### Settings
 

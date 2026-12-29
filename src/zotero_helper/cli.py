@@ -14,7 +14,7 @@ import unicodedata
 from pathlib import Path
 
 from . import HelperError, __version__
-from .cite import bibtex, cite_keys, ris
+from .cite import bibtex, cite_keys, own_cite_key
 from .ids import find_ids
 from .metadata import Resolver
 from .pdf import arxiv_pdf, arxiv_url, save_arxiv_pdf
@@ -74,7 +74,7 @@ def lookup(args) -> dict:
     if args.output:
         stem = Path(args.output)
         stem.parent.mkdir(parents=True, exist_ok=True)
-        texts = {"json": json.dumps(answer, ensure_ascii=False, indent=1) + "\n", "bib": bibtex(items), "ris": ris(items)}
+        texts = {"json": json.dumps(answer, ensure_ascii=False, indent=1) + "\n", "bib": bibtex(items)}
         for suffix, text in texts.items():
             Path(f"{stem}.{suffix}").write_text(text, encoding="utf-8")
         # The files hold everything; keep what the caller reads short
@@ -105,6 +105,8 @@ def add(args) -> dict:
     library = {i["key"]: i["data"] for i in zotero.items()}
     for entry in entries:
         if "item" not in entry:
+            if entry.get("id") and not entry.get("key") and not _held(entry["id"], {str(n): i for n, i in enumerate(records)}):
+                entry["key"] = _held(entry["id"], library)  # no record, but maybe a PDF for an item that is there
             entry["item"] = _record_for(entry, records, library)
         if entry.get("key") and entry["key"] not in library:
             raise HelperError(f"{entry['key']} is not in My Library")
@@ -252,8 +254,8 @@ def _record_for(entry: dict, records: list[dict], library: dict[str, dict]) -> d
     """The looked-up record of a list entry; None when an item is given by key and has no record."""
     ids = id_pairs(find_ids(entry["id"]) if entry.get("id") else identifiers(library.get(entry["key"], {})))
     item = next((i for i in records if ids & id_pairs(identifiers(i))), None)
-    if not item and entry.get("id"):
-        raise HelperError(f"No record for {entry['id']}. Pass the lookup file that has it.")
+    if not item and not entry.get("key"):
+        raise HelperError(f"{entry['id']} is neither in Zotero nor in a lookup file")
     return item
 
 
@@ -267,25 +269,28 @@ def export(args) -> dict:
         raise HelperError("Give Zotero item keys, or a list with -f.")
     records = [item for path in args.records for item in _records(path)]
     zotero = Zotero()
+    library = {} if all(entry.get("key") for entry in wanted) else {i["key"]: i["data"] for i in zotero.items()}
     # Read everything first, so that a failure leaves no half-written folder
-    items, files = [], []
+    keys, items, files = [], [], []
     for entry in wanted:
-        item = zotero.item(entry["key"])["data"] if entry.get("key") else _record_for(entry, records, {})
-        if entry.get("name"):  # one name for the file and for \\cite{}
+        key = entry.get("key") or _held(entry["id"], library)
+        item = zotero.item(key)["data"] if key else _record_for(entry, records, {})
+        if entry.get("name") and not own_cite_key(item):  # one name for the file and for \\cite{}
             item = {**item, "citationKey": re.sub(r"[\s{}(),\"#%'=~\\]+", "_", entry["name"]).strip("_")}
+        keys.append(key)
         items.append(item)
-        files.append(_given_pdf(entry["pdf"]) if entry.get("pdf") else zotero.pdfs(entry["key"]) if entry.get("key") else ([], []))
+        files.append(_given_pdf(entry["pdf"]) if entry.get("pdf") else zotero.pdfs(key) if key else ([], []))
     cite = cite_keys(items)
     (out / "pdfs").mkdir(parents=True)
     results, taken = [], set()
-    for entry, item, cite_key, (sources, errors) in zip(wanted, items, cite, files, strict=True):
+    for key, item, cite_key, (sources, errors) in zip(keys, items, cite, files, strict=True):
         names = [f"pdfs/{name}" for name in _file_names(cite_key, len(sources), taken)]
         for source, name in zip(sources, names, strict=True):
             shutil.copyfile(source, out / name)
         required, recommended = missing_fields(item)
         results.append(
             {
-                "key": entry.get("key"),
+                "key": key,
                 "cite_key": cite_key,
                 "pdfs": names,
                 "pdf_errors": errors,
@@ -294,11 +299,16 @@ def export(args) -> dict:
             }
         )
     (out / "references.bib").write_text(bibtex(items, cite), encoding="utf-8")
-    (out / "references.ris").write_text(ris(items, cite), encoding="utf-8")
     (out / "manifest.json").write_text(json.dumps({"results": results}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if args.zip:
         shutil.make_archive(str(out), "zip", root_dir=out.resolve().parent, base_dir=out.name)
     return {"directory": str(out), **({"zip": str(archive)} if args.zip else {}), "results": results}
+
+
+def _held(query: str, items: dict[str, dict]) -> str | None:
+    """The key of the item with this identifier."""
+    ids = id_pairs(find_ids(query))
+    return next((key for key, data in items.items() if ids & id_pairs(identifiers(data))), None)
 
 
 def _given_pdf(name: str) -> tuple[list[Path], list[dict]]:
@@ -332,7 +342,7 @@ def build_parser() -> argparse.ArgumentParser:
     queries(command("find", find_, "look for papers in Zotero"))
     p = command("lookup", lookup, "get metadata from the DOI registry (ids) or candidates (titles); Zotero not needed")
     queries(p)
-    p.add_argument("-o", "--output", metavar="STEM", help="write STEM.json, STEM.bib, and STEM.ris, and print a summary")
+    p.add_argument("-o", "--output", metavar="STEM", help="write STEM.json and STEM.bib, and print a summary")
     p = command("add", add, "add looked-up papers to Zotero, and with --fill complete those already there")
     p.add_argument("records", nargs="*", metavar="STEM.json", help="files written by lookup -o")
     p.add_argument("-f", "--file", metavar="LIST.json", help="only these papers, with their PDFs; see docs/guide.md")
@@ -347,7 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("queries", nargs="*", metavar="ID", help="arXiv id or URL")
     p.add_argument("-f", "--file", help="more ids, one per line; - for standard input")
     p.add_argument("-o", "--output", metavar="DIR", required=True, help="files already there are kept")
-    p = command("export", export, "write one folder with renamed PDFs, references.bib, references.ris, and manifest.json")
+    p = command("export", export, "write one folder with renamed PDFs, references.bib, and manifest.json")
     p.add_argument("keys", nargs="*", metavar="KEY", help="Zotero item keys")
     p.add_argument("-f", "--file", metavar="LIST.json", help="papers in order, also ones that are not in Zotero; see docs/guide.md")
     p.add_argument(

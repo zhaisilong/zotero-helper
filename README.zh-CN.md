@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-给 agent（Codex、Claude Code）一份论文清单，拿回一个文件夹或压缩包：改好名的 PDF，加上 BibTeX 和 RIS。过程中可以顺便补全你的 Zotero 文库：加入缺的条目、填上空字段、附上 PDF。
+给 agent（Codex、Claude Code）一份论文清单，拿回一个文件夹或压缩包：改好名的 PDF，加上 BibTeX。过程中可以顺便补全你的 Zotero 文库：加入缺的条目、填上空字段、附上 PDF。
 
 工具只用 JSON 报告事实。读清单、判断两个标题是不是同一篇、选哪个版本，都交给 agent，按[一页长的技能](skills/zotero-helper/SKILL.md)来做。
 
@@ -25,12 +25,16 @@ zotero-helper doctor
 | --- | --- | --- |
 | `zotero-helper doctor` | 版本、条目数、分类 | 只读 |
 | `zotero-helper find 查询...` | 在“我的文库”里查 | 只读 |
-| `zotero-helper lookup 查询... -o 前缀` | 查元数据，写出 `前缀.json`、`.bib`、`.ris` | 不需要 |
+| `zotero-helper lookup 查询... -o 前缀` | 查元数据，写出 `前缀.json` 和 `前缀.bib` | 不需要 |
 | `zotero-helper add 前缀.json [-c 分类]` | 导入这些条目；加 `--fill` 会补全已有条目 | 写入 |
 | `zotero-helper pdf 编号... -o 目录` | 从 arXiv 下载 PDF | 不需要 |
-| `zotero-helper export -f 清单.json -o 目录 --zip` | 改好名的 PDF、`references.bib`、`references.ris`、`manifest.json` 和压缩包 | 只读 |
+| `zotero-helper export -f 清单.json -o 目录 --zip` | 改好名的 PDF、`references.bib`、`manifest.json` 和压缩包 | 只读 |
 
 查询可以是 DOI、arXiv 编号、`PMID:123`、含有它们的网址，或者标题。`-f 文件` 每行读一个查询。
+
+## 命名
+
+PDF 文件名和 BibTeX 引用键一致，以 Zotero 里的引用键为准；没有的才用清单里给的名字。
 
 ## 补全文库
 

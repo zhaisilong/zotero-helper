@@ -1,5 +1,5 @@
 """Bibliographic records. A record's `item` uses Zotero's field names, so the same dict
-can be checked, sent to Zotero, and written as BibTeX or RIS."""
+can be checked, sent to Zotero, and written as BibTeX."""
 
 from __future__ import annotations
 

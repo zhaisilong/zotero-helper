@@ -1,6 +1,6 @@
 ---
 name: zotero-helper
-description: Turn a paper list into one folder or zip with renamed PDFs and BibTeX/RIS, and complete the user's Zotero library on the way. Use for requests like “按这份清单把 PDF 和 bib 打包给我”, “这几篇在 Zotero 吗”, “把库里缺的补齐”, “能拿到的先拿，缺的我来”.
+description: Turn a paper list into one folder or zip with renamed PDFs and BibTeX, and complete the user's Zotero library on the way. Use for requests like “按这份清单把 PDF 和 bib 打包给我”, “这几篇在 Zotero 吗”, “把库里缺的补齐”, “能拿到的先拿，缺的我来”.
 ---
 
 # Turn a paper list into a folder
@@ -10,10 +10,10 @@ The `zotero-helper` commands print facts as JSON; you decide what they mean. Use
 1. **Find.** Put one DOI, arXiv ID, PMID, or title per line in `queries.txt`: `zotero-helper find -f queries.txt`. When an ID misses, search by title too, and compare authors and year before accepting a match. If the user only asked what they have, stop here.
 2. **Look up.** `zotero-helper lookup -f queries.txt -o new`. For a title, choose a candidate and look up its DOI. Check that the record is the listed paper, and read `missing_fields` and `warnings`. Never invent a value. Repeat queries with `"retry": true`.
 3. **Get missing PDFs.** arXiv: `zotero-helper pdf ID -o pdfs`. Others: an open copy of the published version, if there is one. Check title, ID, and version on the first page; when the list asks for a specific version, get that one. Never pass off a preprint as the published paper. Do not fight sites that refuse; leave those to the user.
-4. **Write `list.json`,** in the list's order. `key` is the Zotero item, `id` its record in `new.json`; give both for an item found by title. `name` names the PDF and the citation.
+4. **Write `list.json`,** in the list's order. `key` is the Zotero item, `id` its record in `new.json`; give both for an item found by title. PDFs and citations are named after the citation key in Zotero; `name` is for papers without one.
 
    ```json
-   [{"key": "ABCD1234", "id": "10.1021/acs.jcim.2c01073", "name": "ace2022"},
+   [{"key": "ABCD1234", "id": "10.1021/acs.jcim.2c01073"},
     {"id": "10.1038/s41467-023-41948-6", "pdf": "pdfs/deng.pdf", "name": "deng2023"}]
    ```
 

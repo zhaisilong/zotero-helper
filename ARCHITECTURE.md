@@ -9,7 +9,7 @@
 | `web.py` | HTTP to metadata services: pacing, retries, "not found" versus "no answer" |
 | `metadata.py` | look up by DOI, arXiv id, PMID, or title |
 | `record.py` | what a record looks like and which fields it lacks |
-| `cite.py` | write BibTeX and RIS |
+| `cite.py` | write BibTeX |
 | `pdf.py` | download PDFs from arXiv |
 | `zotero.py` | read from and add to the running Zotero app |
 
@@ -19,7 +19,7 @@ A record is a dict with Zotero's own field names. `lookup` builds it, `add` send
 
 ```
 DOI ──> doi.org ──> registration agency ──┐
-         OpenAlex (titles, empty fields) ─┴─> record ──> new.json / .bib / .ris ──> Zotero ──> export folder
+         OpenAlex (titles, empty fields) ─┴─> record ──> new.json / new.bib ──> Zotero ──> export folder
 ```
 
 ## Changing the library
@@ -44,7 +44,7 @@ For a DOI:
 2. For a chapter or proceedings paper, read the full record from Crossref's own API.
 3. If the answer is a web page, or the agency's service is down, read the page's citation tags (Highwire, Dublin Core, PRISM). This is mostly for Chinese DOIs registered with ISTIC or CNKI. Tags that name another DOI are refused.
 4. If a journal article lacks authors, date, journal, volume, issue, or pages, fill only those from the OpenAlex record of the same DOI. Nothing is overwritten.
-5. Write BibTeX and RIS from the one record.
+5. Write BibTeX from the record.
 
 Every record can be traced: `source`, `filled` (field and where it came from), `missing_fields`, `warnings`, and `published_doi` when a preprint names its published version. "Not registered" and "no answer" are different errors; the second has `"retry": true`.
 

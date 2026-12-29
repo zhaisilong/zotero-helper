@@ -1,4 +1,4 @@
-from zotero_helper.cite import bibtex, cite_keys, ris
+from zotero_helper.cite import bibtex, cite_keys
 
 ITEM = {
     "itemType": "journalArticle", "title": "T cell response to SARS-CoV-2 & N3 at 5% <i>in vivo</i>",
@@ -15,14 +15,6 @@ def test_bibtex_escapes_and_protects_names():
     assert "pages = {281--292.e6}" in text
     assert "doi = {10.1000/a_b}" in text  # identifiers stay as they are
     assert text.count("{") == text.count("}")
-
-
-def test_ris_lines():
-    lines = ris([ITEM]).splitlines()
-    assert lines[0] == "TY  - JOUR" and lines[-1] == "ER  - "
-    for line in ("AU  - Žídek, Augustin", "T2  - Science & Medicine", "PY  - 2020", "SP  - 281", "EP  - 292.e6", "DO  - 10.1000/a_b"):
-        assert line in lines
-    assert all(line[2:6] == "  - " for line in lines)
 
 
 def test_keys_are_unique_and_a_key_from_zotero_wins():

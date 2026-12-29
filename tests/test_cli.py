@@ -53,7 +53,7 @@ def test_find(zotero, run):
     assert answer["results"][2]["matches"][0]["similarity"] == 1.0
 
 
-def test_lookup_writes_three_files_and_keeps_errors_per_query(run, monkeypatch, tmp_path):
+def test_lookup_writes_two_files_and_keeps_errors_per_query(run, monkeypatch, tmp_path):
     def by_doi(self, doi):
         if "fake" in doi:
             raise NotFound("DOI is not registered")
@@ -105,7 +105,7 @@ def test_export(zotero, run, tmp_path):
     assert second["pdfs"] == [] and second["pdf_errors"] == [] and second["missing_fields"] == ["publicationTitle", "volume", "pages"]
     assert (tmp_path / "out" / first["pdfs"][0]).read_bytes() == b"%PDF-1.7 test"
     assert "@article{jumper2021highly," in (tmp_path / "out" / "references.bib").read_text()
-    assert "ID  - jumper2021highly" in (tmp_path / "out" / "references.ris").read_text()
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["manifest.json", "pdfs", "references.bib"]
     code, answer = run("export", "ALPHAFLD", "-o", tmp_path / "out")
     assert code == 1 and "already exists" in answer["error"]
 
@@ -254,13 +254,13 @@ def test_export_of_a_mixed_list_in_its_order_with_its_names(zotero, run, records
     assert bib.index("{rf_diffusion,") < bib.index("{alphafold2,")
     with zipfile.ZipFile(tmp_path / "refs.zip") as archive:
         assert archive.read("refs/pdfs/rf_diffusion.pdf") == b"%PDF-1.7 own.pdf"
-        assert "refs/references.ris" in archive.namelist()
+        assert "refs/references.bib" in archive.namelist()
 
 
 def test_export_list_problems_are_found_before_anything_is_written(zotero, run, records, tmp_path):
     listed = tmp_path / "list.json"
     for entries, message in (
-        ([{"id": "10.1/none"}], "No record"),
+        ([{"id": "10.1/none"}], "neither in Zotero"),
         ([{"name": "x"}], "needs key or id"),
         ({}, "not a JSON list"),
         ([], "Give Zotero"),
@@ -383,3 +383,24 @@ def test_an_inbox_that_exists_is_used_and_one_that_cannot_be_made_stops_the_impo
     zotero.targets.insert(1, {"id": "C8", "name": "INBOX", "level": 1})
     _, answer = run("add", records)
     assert answer["collection"] == "INBOX" and zotero.items[answer["results"][0]["key"]]["data"]["collections"] == ["C8"]
+
+
+def test_the_citation_key_in_zotero_wins_over_the_name_in_the_list(zotero, run, records, tmp_path):
+    pdf = tmp_path / "x.pdf"
+    pdf.write_bytes(b"%PDF-1.7 x")
+    zotero.items["ALPHAFLD"]["data"]["citationKey"] = "jumperHighlyAccurate2021"
+    zotero.attach("ALPHAFLD", "ATTACH01", pdf)
+    listed = tmp_path / "list.json"
+    # Only the DOI is given: the paper is recognized in Zotero, which has its key and PDF
+    listed.write_text(json.dumps([{"id": "10.1038/s41586-021-03819-2", "name": "af2"}, {"id": NEW["DOI"], "name": "rfd"}]))
+    _, answer = run("export", "-f", listed, "-r", records, "-o", tmp_path / "refs")
+    first, second = answer["results"]
+    assert (first["key"], first["pdfs"]) == ("ALPHAFLD", ["pdfs/jumperHighlyAccurate2021.pdf"])
+    assert (second["key"], second["cite_key"]) == (None, "rfd")
+
+
+def test_a_pdf_for_an_item_given_by_its_doi_alone(zotero, cli, run, tmp_path):
+    (tmp_path / "x.pdf").write_bytes(b"%PDF-1.7 x")
+    (tmp_path / "list.json").write_text(json.dumps([{"id": "10.1038/s41586-021-03819-2", "pdf": str(tmp_path / "x.pdf")}]))
+    _, answer = run("add", "-f", tmp_path / "list.json", "--fill")
+    assert (answer["results"][0]["key"], answer["results"][0]["pdf"]) == ("ALPHAFLD", True) and cli[0][0] == "attach"

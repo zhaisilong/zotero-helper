@@ -1,4 +1,4 @@
-"""Write records as BibTeX and RIS from the same fields, so the two files always agree."""
+"""Write records as BibTeX."""
 
 from __future__ import annotations
 
@@ -12,11 +12,6 @@ BIB_TYPES = {
     "journalArticle": "article", "magazineArticle": "article", "newspaperArticle": "article",
     "conferencePaper": "inproceedings", "bookSection": "incollection", "book": "book",
     "thesis": "phdthesis", "report": "techreport",
-}  # fmt: skip
-RIS_TYPES = {
-    "journalArticle": "JOUR", "magazineArticle": "MGZN", "newspaperArticle": "NEWS", "conferencePaper": "CPAPER",
-    "bookSection": "CHAP", "book": "BOOK", "thesis": "THES", "report": "RPRT", "preprint": "UNPB",
-    "dataset": "DATA", "computerProgram": "COMP", "webpage": "ELEC", "blogPost": "BLOG", "patent": "PAT",
 }  # fmt: skip
 LATEX = {
     "\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_",
@@ -56,12 +51,17 @@ def _ascii(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.encode("ascii", "ignore").decode().lower())
 
 
+def own_cite_key(item: dict) -> str:
+    """The citation key the item has in Zotero, also where Better BibTeX used to keep it."""
+    return item.get("citationKey") or extra_field(item, "Citation Key")
+
+
 def cite_keys(items: list[dict]) -> list[str]:
     """Stable, unique keys. A key set in Zotero wins; else jumper2021highly."""
     keys: list[str] = []
     used: set[str] = set()
     for item in items:
-        key = item.get("citationKey") or extra_field(item, "Citation Key")
+        key = own_cite_key(item)
         if not key:
             creators = item.get("creators") or [{}]
             lead = _ascii(creators[0].get("lastName") or creators[0].get("name") or "")
@@ -138,49 +138,5 @@ def bibtex_entry(item: dict, key: str) -> str:
     return f"@{kind}{{{key},\n{body}\n}}\n"
 
 
-def ris_entry(item: dict, key: str) -> str:
-    kind = RIS_TYPES.get(item.get("itemType", ""), "GEN")
-    date = re.match(r"(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?", item.get("date") or "")
-    first, _, last = re.sub(r"\s*[-–—]+\s*", "-", item.get("pages") or "").partition("-")
-    lines: list[tuple[str, str]] = [("TY", kind), ("ID", key), ("TI", re.sub(r"</?(?:i|b|sub|sup)>", "", item.get("title") or ""))]
-
-    def name(c: dict) -> str:
-        return c.get("name") or ", ".join(filter(None, [c.get("lastName"), c.get("firstName")]))
-
-    lines += [("AU", name(c)) for c in _authors(item)]
-    lines += [("A2" if kind in {"CHAP", "CPAPER", "CONF"} else "ED", name(c)) for c in _people(item, "editor")]
-    place = container(item)
-    if kind in {"THES", "RPRT", "UNPB"}:
-        lines.append(("PB", place))
-    elif kind != "BOOK":
-        lines += [("T2", place), ("PB", item.get("publisher") or item.get("repository") or item.get("company") or "")]
-    else:
-        lines.append(("PB", item.get("publisher") or ""))
-    lines += [
-        ("T3", item.get("series") or ""),
-        ("J2", item.get("journalAbbreviation") or ""),
-        ("PY", year(item)),
-        ("DA", "/".join([*(p or "" for p in date.groups()), ""]) if date else ""),
-        ("VL", item.get("volume") or ""),
-        ("IS", item.get("issue") or ""),
-        ("SP", first),
-        ("EP", last),
-        ("CY", item.get("place") or ""),
-        ("ET", item.get("versionNumber") or ""),
-        ("SN", item.get("ISBN") or item.get("ISSN") or ""),
-        ("M1", item.get("archiveID") or ""),
-        ("LA", item.get("language") or ""),
-        ("DO", item_doi(item)),
-        ("UR", item.get("url") or ""),
-        ("AB", item.get("abstractNote") or ""),
-    ]
-    body = [f"{tag}  - {' '.join(str(value).split())}" for tag, value in lines if value]
-    return "\n".join([*body, "ER  - ", ""])
-
-
 def bibtex(items: list[dict], keys: list[str] | None = None) -> str:
     return "\n".join(bibtex_entry(i, k) for i, k in zip(items, keys or cite_keys(items)))
-
-
-def ris(items: list[dict], keys: list[str] | None = None) -> str:
-    return "\n".join(ris_entry(i, k) for i, k in zip(items, keys or cite_keys(items)))

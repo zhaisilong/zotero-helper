@@ -2,6 +2,12 @@
 
 Format: `## vX.Y.Z - YYYY-MM-DD`, newest first. Start each entry with Added, Changed, Fixed, or Removed, and describe behavior and impact rather than implementation details.
 
+## v0.2.1 - 2026-12-29
+
+- Changed: `export` names PDFs and citations after the citation key in Zotero. The name in the list is used only for papers without one.
+- Changed: `export` recognizes papers given by `id` in Zotero, so a list needs no editing after `add`.
+- Removed: RIS files from `lookup` and `export`. BibTeX is the one citation format; Zotero can export RIS itself.
+
 ## v0.2.0 - 2026-12-29
 
 - Added: `add --fill` completes items that are already in Zotero: empty fields, and a PDF where there is none. Existing values and PDFs stay.

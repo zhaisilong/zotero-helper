@@ -17,7 +17,7 @@ No match for an identifier does not prove that the paper is absent. The library 
 
 ## lookup
 
-`zotero-helper lookup -f queries.txt -o new` writes `new.json`, `new.bib`, and `new.ris`. Zotero does not need to run.
+`zotero-helper lookup -f queries.txt -o new` writes `new.json` and `new.bib`. Zotero does not need to run.
 
 | Field | Meaning |
 | --- | --- |
@@ -44,10 +44,10 @@ No match for an identifier does not prove that the paper is absent. The library 
 | Field | Meaning |
 | --- | --- |
 | `key` | an item in Zotero |
-| `id` | DOI, arXiv id, or PMID of a record in a lookup file |
+| `id` | DOI, arXiv id, or PMID. `export` uses the item in Zotero that has it, otherwise the record in a lookup file |
 | both | this record belongs to that item, for example one found by title |
 | `pdf` | a local file; for `export` it replaces the PDF in Zotero |
-| `name` | citation key and file name in the export; without it, the key set in Zotero or one like `jumper2021highly` |
+| `name` | citation key and file name for a paper that has no citation key in Zotero; without it, one like `jumper2021highly` |
 
 ## add
 
@@ -68,10 +68,12 @@ Running it again adds nothing twice. Records without any identifier are the exce
 
 ## export
 
+The PDF, the BibTeX entry, and `cite_key` share one name: the citation key in Zotero, else `name`.
+
 `zotero-helper export -f list.json -r new.json -o refs --zip`, or `zotero-helper export KEY... -o refs` for items in Zotero.
 
 ```
-refs/pdfs/deng2023.pdf   references.bib   references.ris   manifest.json
+refs/pdfs/deng2023.pdf   references.bib   manifest.json
 refs.zip                 the same folder
 ```
 
