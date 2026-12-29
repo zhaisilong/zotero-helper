@@ -11,7 +11,7 @@ Checked on 2026-12-29.
 | Component | Version | Notes |
 | --- | --- | --- |
 | Zotero | 7 or newer; 10 or newer recommended | 10.0 (2026-08-17) added local writing; 11.0 came out on 2026-12-21 |
-| zotero-helper | 0.1.0 | Python 3.10+ |
+| zotero-helper | the `main` branch | Python 3.10+; there are no release tags |
 | zotero-mcp-server | **0.18.0** | Python 3.10+; the latest clean release (2026-12-09) |
 | uv | any recent version | installs both tools and Python when needed |
 
@@ -21,7 +21,7 @@ What works with which Zotero:
 
 | Zotero | zotero-helper | zotero-mcp reads | zotero-mcp writes |
 | --- | --- | --- | --- |
-| 7, 8, 9 | all commands | yes | only through zotero.org, with a web API key |
+| 7, 8, 9 | all commands; `add --arxiv-pdf` from 7.0.20 | yes | only through zotero.org, with a web API key |
 | 10 and newer | all commands | yes | directly, after one authorization |
 
 The zotero-helper column follows from Zotero's source code; only a stand-in has been tested so far.
@@ -37,11 +37,11 @@ The zotero-helper column follows from Zotero's source code; only a stand-in has 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first if `uv --version` fails.
 
 ```sh
-uv tool install git+https://github.com/zhaisilong/zotero-helper@v0.1.0
+uv tool install git+https://github.com/zhaisilong/zotero-helper
 zotero-helper doctor
 ```
 
-`doctor` prints the Zotero version, the number of items, and your collections.
+`doctor` prints the Zotero version, the number of items, and your collections. To get later changes, run `uv tool install --reinstall git+https://github.com/zhaisilong/zotero-helper`.
 
 ## 3. Install zotero-mcp
 
@@ -115,6 +115,42 @@ Desktop apps often do not see your shell's `PATH`; `which zotero-mcp` prints the
 
 Ask the agent: "List my Zotero collections." It should call `zotero_get_collections`.
 
+## 4. Set an OpenAlex key (optional)
+
+Title searches use OpenAlex, which allows more of them per day with a free key. Looking up DOIs works without one.
+
+1. Create a key at [openalex.org/settings/api-key](https://openalex.org/settings/api-key).
+2. Open `~/.zshenv` in an editor, so that the key does not end up in your shell history:
+
+   ```sh
+   touch ~/.zshenv && chmod 600 ~/.zshenv && open -e ~/.zshenv
+   ```
+
+3. Add these lines and save. The second one is optional too; it tells metadata services whom to contact.
+
+   ```sh
+   export OPENALEX_API_KEY="your key"
+   export ZOTERO_HELPER_EMAIL="you@example.org"
+   ```
+
+4. Open a new terminal, restart your agent, and check:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' "https://api.openalex.org/rate-limit?api_key=$OPENALEX_API_KEY"   # 200: valid, 401: not
+   zotero-helper doctor                                                                                       # "OPENALEX_API_KEY": true
+   ```
+
+Use `~/.zshenv` and not `~/.zshrc`: agents run commands in shells that do not read `.zshrc`. On Linux with bash, use `~/.profile`. Never put the key in this repository or in a chat.
+
+**Codex** can hide variables whose names contain KEY, SECRET, or TOKEN, depending on its version and settings. Let Codex run `zotero-helper doctor` itself. Only if it reports `false`, add this to `~/.codex/config.toml`:
+
+```toml
+[shell_environment_policy]
+ignore_default_excludes = true
+```
+
+Commands that Codex runs then see all of your variables with such names, not just this one.
+
 ## Update
 
 1. Read the [zotero-mcp changelog](https://github.com/54yyyu/zotero-mcp/blob/main/CHANGELOG.md), and wait a few days after a release.
@@ -149,3 +185,4 @@ If something shows up, take the computer offline, and change passwords, API keys
 | zotero-mcp says writing "needs Zotero 10 or newer", but you have it | Start Zotero. Versions before 0.16.0 give this message when Zotero is closed |
 | `zotero-mcp: command not found` | Run `uv tool update-shell`, then open a new terminal |
 | Codex or Claude does not list the server | Use the full path from `which zotero-mcp` as the command |
+| `api.openalex.org: HTTP 401` | The OpenAlex key is wrong; correct it or remove it from `~/.zshenv` |

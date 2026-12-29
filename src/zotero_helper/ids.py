@@ -6,6 +6,7 @@ import html
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from urllib.parse import unquote
 
 # SICI DOIs from the 1990s contain <page::code>, so allow angle brackets only in that shape
 DOI_RE = re.compile(r"\b10\.\d{4,9}/(?:[^\s\"'<>|，。；、（）【】《》]|<[^<>\s]*::[^<>\s]*>)+", re.I)
@@ -16,7 +17,10 @@ PMID_RE = re.compile(r"(?:pubmed\.ncbi\.nlm\.nih\.gov/|\bPMID\s*:?\s*)(\d{1,9})\
 
 def clean_doi(text: str | None) -> str | None:
     """The first DOI in the text, bare and lower case."""
-    match = DOI_RE.search(text or "")
+    text = text or ""
+    if re.search(r"10\.\d{4,9}(?:/|%2f)\S*%[0-9a-f]{2}|10\.\d{4,9}%2f", text, re.I):
+        text = unquote(text)  # copied from a URL
+    match = DOI_RE.search(text)
     if not match:
         return None
     doi = match.group(0).lower()

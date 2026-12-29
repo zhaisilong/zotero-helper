@@ -18,7 +18,7 @@ from html.parser import HTMLParser
 from urllib.parse import quote, urlsplit
 
 from .ids import clean_doi, closeness, norm, similarity
-from .record import CONTAINER, clean_text, item_doi, missing_fields, set_doi
+from .record import CONTAINER, Record, clean_text, item_doi, missing_fields, set_doi
 from .web import NotFound, Unavailable, Web
 
 CSL_JSON = "application/vnd.citationstyles.csl+json"
@@ -69,7 +69,7 @@ def _creators(people: list[dict], role: str = "author") -> list[dict]:
     return creators
 
 
-def from_csl(data: dict, source: str) -> dict:
+def from_csl(data: dict, source: str) -> Record:
     """Map a Crossref message or CSL JSON to a record."""
     kind = TYPES.get(data.get("type", ""))
     containers = (
@@ -117,7 +117,7 @@ def from_csl(data: dict, source: str) -> dict:
         item["ISSN"] = ", ".join(data["ISSN"]) if isinstance(data.get("ISSN"), list) else data.get("ISSN", "")
         item["issue"] = str(data.get("issue") or "")
     if kind in {"journalArticle", "conferencePaper", "bookSection"}:
-        item["volume"] = str(data.get("volume") or "")
+        item["volume"] = re.sub(r"^vol(?:ume|\.)?\s*(?=\d)", "", str(data.get("volume") or ""), flags=re.I)
         item["pages"] = str(data.get("page") or data.get("article-number") or data.get("number") or "")
     if kind in {"book", "bookSection", "conferencePaper"}:
         item["ISBN"] = str(_first(data.get("ISBN")))
@@ -129,7 +129,7 @@ def from_csl(data: dict, source: str) -> dict:
         doi = doi.lower() if doi.isupper() or source != "crossref" else doi
         set_doi(item, doi)
         item["url"] = f"https://doi.org/{doi}"
-    record = {"item": {k: v for k, v in item.items() if v}, "source": source, "filled": {}, "warnings": []}
+    record: Record = {"item": {k: v for k, v in item.items() if v}, "source": source, "filled": {}, "warnings": []}
     relation = (data.get("relation") or {}).get("is-preprint-of") or []
     if relation and (published := clean_doi(relation[0].get("id"))):
         record["published_doi"] = published
@@ -151,7 +151,7 @@ class _MetaTags(HTMLParser):
                 self.tags.setdefault(name, []).append(value)
 
 
-def from_landing_page(page: str, doi: str) -> dict:
+def from_landing_page(page: str, doi: str) -> Record:
     """Read Highwire, Dublin Core, and PRISM tags, or CNKI's DOI handler table."""
     parser = _MetaTags()
     parser.feed(page)
@@ -209,7 +209,7 @@ def from_landing_page(page: str, doi: str) -> dict:
     return from_csl(data, "landing page")
 
 
-def from_openalex(work: dict) -> dict:
+def from_openalex(work: dict) -> Record:
     biblio = work.get("biblio") or {}
     source = (work.get("primary_location") or {}).get("source") or {}
     kind = {"article": "journal-article", "review": "journal-article", "letter": "journal-article", "preprint": "posted-content"}.get(
@@ -243,14 +243,18 @@ class Resolver:
 
     # -- DOI ---------------------------------------------------------------
 
-    def by_doi(self, doi: str) -> dict:
+    def by_doi(self, doi: str) -> Record:
         doi = clean_doi(doi) or doi
         if doi.startswith("10.48550/arxiv."):
             return self.by_arxiv(re.sub(r"v\d+$", "", doi.removeprefix("10.48550/arxiv.")))
         try:
             record = self._registry(doi)
         except Unavailable as error:
-            if not (record := self._openalex(doi)):
+            try:
+                record = self._openalex(doi)
+            except Unavailable as second:
+                raise Unavailable(f"{error}; {second}") from second
+            if not record:
                 raise
             record["warnings"].append(f"registry gave no metadata ({error})")
             return record
@@ -258,14 +262,19 @@ class Resolver:
         if found and found != doi:
             record["warnings"].append(f"registered under {found}, not {doi}")
         item = record["item"]
-        if item["itemType"] == "journalArticle" and any(missing_fields(item)) and (other := self._openalex(doi)):
+        if item["itemType"] == "journalArticle" and any(missing_fields(item)):
+            try:
+                other = self._openalex(doi) or {"item": {}}
+            except Unavailable as error:
+                other = {"item": {}}
+                record["warnings"].append(f"empty fields were not looked up elsewhere ({error})")
             for field in ("creators", "date", "publicationTitle", "volume", "issue", "pages"):
                 if not item.get(field) and other["item"].get(field):
                     item[field] = other["item"][field]
                     record["filled"][field] = "openalex"
         return record
 
-    def _registry(self, doi: str) -> dict:
+    def _registry(self, doi: str) -> Record:
         """Main source: doi.org, which passes the request to the agency that registered the DOI."""
         url = f"https://doi.org/{quote(doi, safe='/')}"
         try:
@@ -304,14 +313,15 @@ class Resolver:
             params["api_key"] = key
         return self.web.json(f"https://api.openalex.org/works{path}", params=params)
 
-    def _openalex(self, doi: str) -> dict | None:
+    def _openalex(self, doi: str) -> Record | None:
+        """The record of this exact DOI, or None when OpenAlex does not have it."""
         try:
             work = self._ask_openalex(f"/doi:{quote(doi, safe='/')}")
-        except (NotFound, Unavailable):
+        except NotFound:
             return None
         return from_openalex(work) if clean_doi(work.get("doi")) == doi else None
 
-    def by_title(self, title: str, limit: int = 5) -> list[dict]:
+    def by_title(self, title: str, limit: int = 5) -> list[Record]:
         """Records whose title has these words, closest first. Choosing is up to the caller."""
         plain = " ".join(re.sub(r"[^\w\s]", " ", title).split())  # punctuation is filter syntax there
         records = [
@@ -323,7 +333,7 @@ class Resolver:
 
     # -- arXiv and PubMed --------------------------------------------------
 
-    def _arxiv(self, params: dict) -> list[dict]:
+    def _arxiv(self, params: dict) -> list[Record]:
         text = self.web.get("https://export.arxiv.org/api/query", params=params).content
         ns = {"a": "http://www.w3.org/2005/Atom", "x": "http://arxiv.org/schemas/atom"}
         try:
@@ -354,13 +364,13 @@ class Resolver:
             category = entry.find("x:primary_category", ns)
             if category is not None:
                 item["extra"] = f"arXiv category: {category.get('term')}"
-            record = {"item": item, "source": "arxiv", "filled": {}, "warnings": []}
+            record: Record = {"item": item, "source": "arxiv", "filled": {}, "warnings": []}
             if published := clean_doi(entry.findtext("x:doi", "", ns)):
                 record["published_doi"] = published
             records.append(record)
         return records
 
-    def by_arxiv(self, arxiv: str) -> dict:
+    def by_arxiv(self, arxiv: str) -> Record:
         try:
             if records := self._arxiv({"id_list": arxiv}):
                 return records[0]
@@ -373,7 +383,7 @@ class Resolver:
         )  # fmt: skip
         return record
 
-    def by_pmid(self, pmid: str) -> dict:
+    def by_pmid(self, pmid: str) -> Record:
         results = self.web.json(
             "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
             params={"query": f"EXT_ID:{pmid} AND SRC:MED", "format": "json", "resultType": "core"},

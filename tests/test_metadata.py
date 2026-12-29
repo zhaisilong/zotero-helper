@@ -52,6 +52,7 @@ def test_crossref_record():
     assert item["creators"][1] == {"creatorType": "author", "name": "The Consortium"}
     assert item["abstractNote"] == "Text"
     assert missing_fields(item) == ([], [])
+    assert from_csl({**CROSSREF, "volume": "Volume 12"}, "crossref")["item"]["volume"] == "12"
 
 
 def test_chapter_keeps_series_apart_from_book_and_doi_in_extra():
@@ -161,3 +162,14 @@ def test_title_search_orders_by_closeness_and_strips_filter_syntax():
     assert sent["filter"] == "title.search:Deep learning"
     assert [(r["item"]["title"], r["similarity"]) for r in records][0] == ("Deep, Learning!", 1.0)
     assert records[0]["item"]["DOI"] == "10.1000/x"
+
+
+def test_a_failing_auxiliary_source_is_reported():
+    main = {k: v for k, v in CROSSREF.items() if k != "volume"}
+    client = web({"https://doi.org/": Response(body=main), "https://api.openalex.org/": Response(401)})
+    record = Resolver(client).by_doi("10.1021/acs.jmedchem.9b01279")
+    assert record["item"]["title"] and "HTTP 401" in record["warnings"][0]
+
+    client = web({"https://doi.org/": Response(403), "https://api.openalex.org/": Response(401)})
+    with pytest.raises(Unavailable, match="HTTP 403.*HTTP 401"):
+        Resolver(client).by_doi("10.7503/cjcu20200311")

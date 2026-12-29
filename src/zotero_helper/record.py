@@ -5,8 +5,25 @@ from __future__ import annotations
 
 import html
 import re
+from typing import TypedDict
 
 from .ids import clean_doi
+
+
+class _Record(TypedDict):
+    item: dict  # Zotero's own field names
+    source: str  # who described the paper: crossref, datacite, jalc, arxiv, europepmc, openalex, landing page
+    filled: dict[str, str]  # field -> source, for fields the main source left empty
+    warnings: list[str]
+
+
+class Record(_Record, total=False):
+    """What a lookup returns."""
+
+    published_doi: str  # the published version of a preprint
+    missing_fields: list[str]  # still empty; set by the lookup command
+    similarity: float  # to the title searched for; only for candidates
+
 
 CONTAINER = {
     "journalArticle": "publicationTitle",

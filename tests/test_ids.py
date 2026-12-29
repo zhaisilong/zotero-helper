@@ -13,6 +13,11 @@ from zotero_helper.ids import closeness, find_ids, similarity
             "10.1002/(SICI)1097-0134(199705)28:1<72::AID-PROT7>3.0.CO;2-L",
             {"doi": "10.1002/(sici)1097-0134(199705)28:1<72::aid-prot7>3.0.co;2-l"},
         ),
+        (
+            "https://doi.org/10.1002/(sici)1099-1387(199805)4:3%3c147::aid-psc136%3e3.0.co;2-c",
+            {"doi": "10.1002/(sici)1099-1387(199805)4:3<147::aid-psc136>3.0.co;2-c"},
+        ),
+        ("https://doi.org/10.1038%2Fnature14539", {"doi": "10.1038/nature14539"}),
         ("https://www.biorxiv.org/content/10.1101/2022.12.09.519842v2.full.pdf", {"doi": "10.1101/2022.12.09.519842"}),
         ("https://pubs.acs.org/doi/full/10.1021/jacs.1c00001?src=x", {"doi": "10.1021/jacs.1c00001"}),
         ("题名，10.11669/cpj.2020.01.001。", {"doi": "10.11669/cpj.2020.01.001"}),

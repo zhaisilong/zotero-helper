@@ -37,4 +37,5 @@ What only this repository needs and its code does not show.
 - Keep judgement out of the commands: return facts and candidates as JSON, never pick a paper or guess a value. The one exception is that `add` refuses identifiers already in the library.
 - Tests never touch the network or a real Zotero. Run `uv run pytest`; format with `uvx ruff format --line-length 140 src tests`.
 - `tests/fake_zotero.py` imitates Zotero's `server_connector.js` and `server_localAPI.js`; check those sources before changing it.
+- Only `main` is maintained: no tags, no release branches, and install commands name no version.
 - Never commit paper lists, PDFs, exports, or library data; put them in `works/`.

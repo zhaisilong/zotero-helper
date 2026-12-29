@@ -38,9 +38,11 @@ zotero-helper add new.json -c "Projects/Reading" --dry-run
 zotero-helper add new.json -c "Projects/Reading"
 ```
 
-`add` adds every record in the file, so look up only what should be added. It skips identifiers already in the library and is safe to repeat. Keep the returned `key` values.
+`add` adds every record in the file, so look up only what should be added. It skips identifiers already in the library (`exists`) or earlier in the file (`repeated`) and is safe to repeat. Keep the returned `key` values. A `failed` item does not stop the others; look in Zotero before trying it again. A `repeated` item names the first one in `same_as` and has no key if that one failed. Records without any identifier cannot be recognized, so each run adds them again.
 
-**5. PDFs.** Tell the user which items are new. In Zotero they select them and choose "Find Full Text", or drag files onto the items.
+Add `--arxiv-pdf` to attach the PDF of records with an arXiv id. A published paper found by its DOI has no arXiv id in its record, even if a preprint exists.
+
+**5. Other PDFs.** For an arXiv paper that was already in Zotero without a PDF, download it with `zotero-helper pdf 1706.03762 -o pdfs` and attach the returned `path` with zotero-mcp's `zotero_attach_file`. For everything else, tell the user which items have no PDF. In Zotero they select them and choose "Find Full Text", or drag files onto the items.
 
 **6. Export.** Pass the keys from steps 2 and 4.
 
@@ -48,7 +50,7 @@ zotero-helper add new.json -c "Projects/Reading"
 zotero-helper export ABCD1234 EFGH5678 -o refs
 ```
 
-Report entries whose `pdfs` is empty, entries with `missing_fields`, and list entries you could not settle.
+Report entries whose `pdfs` is empty, entries with `pdf_errors` (Zotero lists the PDF; `not_on_this_computer` means it has to be synced first, `unreadable` that Zotero did not hand it over), entries with `missing_fields`, and list entries you could not settle.
 
 ## Get BibTeX or RIS for DOIs only
 

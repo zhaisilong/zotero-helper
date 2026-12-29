@@ -1,0 +1,33 @@
+"""Deciding what to add needs only dicts: no Zotero, not even a fake one."""
+
+from zotero_helper.zotero import find, plan_import
+
+
+def item(doi="", **data):
+    return {"itemType": "journalArticle", "DOI": doi, **data}
+
+
+def held(key, **data):
+    return {"key": key, "data": item(**data)}
+
+
+def test_one_doi_twice_is_added_once():
+    plan = plan_import([item("10.1000/A"), item("10.1000/b"), item("10.1000/a")], [])
+    assert [step["status"] for step in plan] == ["would_add", "would_add", "repeated"]
+    assert plan[2]["same_as"] == 0
+
+
+def test_what_the_library_holds_is_not_added():
+    library = [held("KEY1", doi="10.1000/A"), held("KEY2", extra="PMID: 123"), held("KEY3", url="https://arxiv.org/abs/1706.03762v2")]
+    items = [item("https://doi.org/10.1000/a"), item(extra="PMID: 123"), item("10.48550/arXiv.1706.03762"), item("10.1000/new")]
+    assert [step["key"] for step in plan_import(items, library)] == ["KEY1", "KEY2", "KEY3", None]
+
+
+def test_find_and_plan_agree_on_what_the_same_paper_is():
+    library = [held("KEY1", doi="10.1000/A"), held("KEY2", archiveID="arXiv:math.GT/0309136", itemType="preprint")]
+    for query, same in (("10.1000/a", item("10.1000/a")), ("arXiv:math.gt/0309136", item(archiveID="arXiv:math.GT/0309136"))):
+        assert [m["key"] for m in find(library, query)] == [plan_import([same], library)[0]["key"]]
+
+
+def test_items_without_identifiers_are_never_merged():
+    assert [s["status"] for s in plan_import([item(title="Same"), item(title="Same")], [held("KEY1", title="Same")])] == ["would_add"] * 2

@@ -12,6 +12,9 @@ class FakeZotero:
         self.children: dict[str, list[dict]] = {}
         self.files: dict[str, str] = {}
         self.sessions: dict[str, list[str]] = {}
+        self.attached: dict[str, bytes] = {}
+        self.before_reply = lambda: None  # what somebody else does right after an item is saved
+        self.stores_files = True
         self.api_enabled = True
         self.targets = [
             {"id": "L1", "name": "My Library", "level": 0},
@@ -45,9 +48,7 @@ class FakeZotero:
                     return self.reply(403, b"Local API is not enabled", "text/plain")
                 parts = url.path.removeprefix("/api/users/0/items/").split("/")
                 if parts == ["top"]:
-                    items = list(fake.items.values())
-                    if query.get("sort") == "dateAdded":
-                        items = items[::-1][: int(query["limit"])]
+                    items = [i for i in fake.items.values() if query.get("tag") in (None, *(t["tag"] for t in i["data"].get("tags", [])))]
                     return self.reply(200, items)
                 if parts[0] in fake.items and parts[1:] == ["children"]:
                     return self.reply(200, fake.children.get(parts[0], []))
@@ -58,7 +59,16 @@ class FakeZotero:
                 return self.reply(404, b"Not found", "text/plain")
 
             def do_POST(self):
-                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path == "/connector/saveAttachment":
+                    metadata = json.loads(self.headers["X-Metadata"])
+                    if metadata["sessionID"] not in fake.sessions or not metadata["url"]:
+                        return self.reply(400, {"error": "SESSION_NOT_FOUND"})
+                    if not fake.stores_files:
+                        return self.reply(200, b"Library files are not editable.", "text/plain")
+                    fake.attached[fake.sessions[metadata["parentItemID"]][0]] = body
+                    return self.reply(201)
+                data = json.loads(body)
                 if self.path == "/connector/getSelectedCollection":
                     return self.reply(200, {"targets": fake.targets})
                 if self.path == "/connector/saveItems":
@@ -71,10 +81,12 @@ class FakeZotero:
                         fake.put(key, **{k: v for k, v in item.items() if k not in drop}, collections=["selected"])
                         keys.append(key)
                     fake.sessions[data["sessionID"]] = keys
+                    fake.before_reply()
                     return self.reply(201)
                 if self.path == "/connector/updateSession":
+                    tags = [{"tag": t} for t in data["tags"].split(",") if t]  # Zotero 7 fails on a list
                     for key in fake.sessions[data["sessionID"]]:
-                        fake.items[key]["data"].update(collections=[data["target"]], tags=data["tags"])
+                        fake.items[key]["data"].update(collections=[data["target"]], tags=tags)
                     return self.reply(200, {})
                 return self.reply(404)
 

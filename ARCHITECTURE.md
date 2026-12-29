@@ -4,12 +4,13 @@
 
 | File | Responsibility |
 | --- | --- |
-| `cli.py` | the five commands; each prints one JSON object |
+| `cli.py` | the six commands; each prints one JSON object |
 | `ids.py` | recognize identifiers by syntax, compare titles by characters |
 | `web.py` | HTTP to metadata services: pacing, retries, "not found" versus "no answer" |
 | `metadata.py` | look up by DOI, arXiv id, PMID, or title |
 | `record.py` | what a record looks like and which fields it lacks |
 | `cite.py` | write BibTeX and RIS |
+| `pdf.py` | download PDFs from arXiv |
 | `zotero.py` | read from and add to the running Zotero app |
 
 ## Data flow
@@ -21,19 +22,45 @@ DOI ──> doi.org ──> registration agency ──┐
          OpenAlex (titles, empty fields) ─┴─> record ──> new.json / .bib / .ris ──> Zotero ──> export folder
 ```
 
+## How metadata is found
+
+Metadata comes from registries and open APIs. A web page is read in one case only, described below. What can be known for certain is fetched, what needs judgement goes to the agent as candidates, and what cannot be found is reported.
+
+| Input | Main source | If it gives nothing |
+| --- | --- | --- |
+| DOI | doi.org, which passes the request to the agency that registered the DOI | citation tags of the article page, then OpenAlex |
+| arXiv id | arXiv API | the arXiv record at DataCite |
+| PMID | Europe PMC for the DOI, then as for a DOI | the Europe PMC record, when there is no DOI |
+| title | OpenAlex, the five closest candidates | nothing is chosen; the agent compares authors and year |
+
+For a DOI:
+
+1. Ask `https://doi.org/<doi>` for `application/vnd.citationstyles.csl+json`. doi.org is run by the DOI Foundation; Crossref, DataCite, mEDRA, and JaLC answer through it.
+2. For a chapter or proceedings paper, read the full record from Crossref's own API.
+3. If the answer is a web page, or the agency's service is down, read the page's citation tags (Highwire, Dublin Core, PRISM). This is mostly for Chinese DOIs registered with ISTIC or CNKI. Tags that name another DOI are refused.
+4. If a journal article lacks authors, date, journal, volume, issue, or pages, fill only those from the OpenAlex record of the same DOI. Nothing is overwritten.
+5. Write BibTeX and RIS from the one record.
+
+Every record can be traced: `source`, `filled` (field and where it came from), `missing_fields`, `warnings`, and `published_doi` when a preprint names its published version. "Not registered" and "no answer" are different errors; the second has `"retry": true`.
+
+Requests go out one at a time. Pauses per host: doi.org 0.5 s, Crossref 1 s, arXiv API 3 s, arXiv PDFs 1 s, others 0.1 s. Rate limits and server errors are tried four times with doubling waits. Paywalls and CAPTCHAs are not worked around.
+
 ## Interfaces
 
-- **Metadata, main source:** `https://doi.org/<doi>` with `Accept: application/vnd.citationstyles.csl+json`. doi.org is run by the DOI Foundation and passes the request to the agency that registered the DOI. arXiv ids go to the arXiv API, PMIDs to Europe PMC for their DOI.
-- **Metadata, auxiliary source:** OpenAlex, by exact DOI or by title words.
+- **Metadata:** see above.
 - **Zotero, reading:** the local API at `127.0.0.1:23119/api/`, Zotero 7+.
-- **Zotero, writing:** `/connector/saveItems` and `/connector/updateSession`, the endpoints of Zotero's browser connector.
+- **Zotero, writing:** `/connector/saveItems`, `/connector/updateSession`, and `/connector/saveAttachment` (Zotero 7.0.20 or newer), the endpoints of Zotero's browser connector.
 
 ## Key trade-offs
 
 - **Tools report, agents decide.** Titles that look alike, versions of one work, and wrong DOIs in a list need understanding. Rules for them grow without end and fail silently, so commands return candidates with a similarity and never choose.
 - **Structured metadata instead of ready-made BibTeX.** The BibTeX that doi.org hands out has line breaks inside titles and unprotected names (`AlphaFold` becomes `alphafold`), JaLC offers none, and ISTIC and CNKI return a web page with status 200.
+- **The registry leads, OpenAlex helps.** 64 drug-research papers from 1998 to 2025 were compared with PubMed in December 2026 on title, year, volume, pages, first author, and number of authors. All six agreed for 60 papers from doi.org and for 50 from OpenAlex. Of the four differences from doi.org, two were notation and two were chapters with missing fields. OpenAlex gave the online year instead of the issue year for nine papers and has names only as one string, which splits some wrongly. Publishers feed PubMed too, so this shows consistency, not truth; Chinese DOIs and proceedings were not in the sample. [Report](docs/reports/2026-12-29-metadata-sources.md), in Chinese.
 - **Status 200 is not success.** The content type is checked, and an article page is accepted only if its tags do not name another DOI.
 - **Chapters and proceedings are read again from Crossref's own API.** CSL JSON keeps only the first container title, which for a book series is the series and not the book.
 - **One auxiliary source.** OpenAlex ranked the right paper first for 10 of 10 test titles in December 2026; Crossref's title search missed or misplaced several and limits requests harder.
 - **Writing through the connector endpoints.** The local API accepts writes only from Zotero 10. The connector's endpoints need no key and work since Zotero 7, but cannot create collections or change existing items.
-- **`add` refuses known identifiers.** This is the one check that is not left to the agent, because duplicates in a library are tedious to undo.
+- **New items are found by a one-time tag.** Zotero does not return the key of a saved item, and titles are not unique, so `add` tags the item with a random mark, looks it up, and replaces the mark with the real tags.
+- **PDFs only from arXiv.** Every paper there is open, and `export.arxiv.org` is meant for programs. Publishers need access rights and block scripts.
+- **`add` refuses known identifiers.** This is the one check that is not left to the agent, because duplicates in a library are tedious to undo. `plan_import` decides it from plain dicts, and both the preview and the import follow its plan. `find` compares identifiers with the same function.
+- **Flat modules, no plug-ins for sources.** Two sources do not need a framework. Logic leaves `cli.py` when a second command needs it or when it deserves a test of its own.

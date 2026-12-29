@@ -37,11 +37,12 @@ class Web:
         self._sleep = sleep
         self._last: dict[str, float] = {}
 
-    def get(self, url: str, *, params: dict | None = None, accept: str | None = None) -> requests.Response:
+    def get(self, url: str, *, params: dict | None = None, accept: str | None = None, interval: float | None = None) -> requests.Response:
         host = urlsplit(url).netloc
+        interval = MIN_INTERVAL.get(host, 0.1) if interval is None else interval
         reason = ""
         for attempt in range(ATTEMPTS):
-            wait = self._last.get(host, 0) + MIN_INTERVAL.get(host, 0.1) - time.monotonic()
+            wait = self._last.get(host, 0) + interval - time.monotonic()
             if wait > 0:
                 self._sleep(wait)
             delay = 2.0 * 2**attempt
